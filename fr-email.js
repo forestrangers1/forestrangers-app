@@ -136,11 +136,31 @@
     };
   }
 
+  // v3.12 : note de crédit partielle — geste commercial (la facture reste valable)
+  function noteCreditGeste(o) {
+    // o = { prenom, numero, facture, periode, montant, motif, reste }
+    var reste = o.reste;
+    return {
+      objet: 'Note de crédit ' + (o.numero || '') + ' — Forest Rangers',
+      texte: 'Bonjour ' + (o.prenom || '') + ',\n\n'
+        + 'Veuillez trouver en pièce jointe la note de crédit ' + (o.numero || '') + ', d\'un montant de ' + (o.montant || '')
+        + ', accordée à titre de geste commercial sur la facture ' + (o.facture || '') + (o.periode ? ' (' + o.periode + ')' : '')
+        + (o.motif ? ' — ' + o.motif : '') + '.\n\n'
+        + (reste == null ? 'Ce montant est déduit de cette facture ; si vous l\'avez déjà réglée, il est déduit de votre prochaine facture.'
+          : (parseFloat(String(reste).replace(/[^0-9,.-]/g, '').replace(',', '.')) > 0.004
+            ? 'Ce montant est déduit de la facture ' + (o.facture || '') + ' : il reste ' + reste + ' à régler.'
+            : 'Ce montant est déduit de la facture ' + (o.facture || '') + ' ; si vous l\'avez déjà réglée, il est déduit de votre prochaine facture.'))
+        + '\n\nTous vos documents restent disponibles dans votre espace client.\n\n'
+        + 'Bien à vous,\nGabriel — Forest Rangers',
+      bouton: { label: 'Voir mon espace client', url: origine() + '/forestrangers-client.html' }
+    };
+  }
+
   window.FR_MAIL = {
     envoyer: envoyer,
     ouvrirMessagerie: ouvrirMessagerie,
     pdfBase64: pdfBase64,
-    modeles: { invitation: invitation, facture: facture, noteCredit: noteCredit },
+    modeles: { invitation: invitation, facture: facture, noteCredit: noteCredit, noteCreditGeste: noteCreditGeste },
     IBAN: IBAN, BIC: BIC
   };
 })();

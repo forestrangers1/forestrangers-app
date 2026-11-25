@@ -532,6 +532,8 @@ html.light .fa-box .rc-btn.pay { color:#1f7a34; }
 .alert-a .alert-dot { background: var(--accent); }
 .alert-g .alert-dot { background: var(--green); }
 .alert-b .alert-dot { background: var(--blue); }
+.alert-y { background: rgba(240,180,41,0.12); border: 1px solid rgba(240,180,41,0.28); }   /* v3.16 : vigilance jaune */
+.alert-y .alert-dot { background: #f0b429; }
 .alert-body { flex: 1; line-height: 1.5; }
 .alert-body strong { color: var(--text); font-weight: 600; }
 .alert-time { font-size: 10px; color: var(--text-faint); margin-top: 2px; }
@@ -881,6 +883,7 @@ textarea.form-control { resize: vertical; }
   <script src="fr-remplacements.js"></script>
   <script src="fr-messages.js"></script>
   <script src="fr-icones.js"></script>
+  <script src="fr-meteo.js"></script>
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#ff5f1f">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -980,6 +983,8 @@ textarea.form-control { resize: vertical; }
       <div class="page-sub" id="pageSub"></div>
     </div>
     <div class="topbar-right">
+      <!-- v3.18 : pastille météo du jour, sur toutes les pages (clic → prévision) -->
+      <button id="meteo-pastille" type="button" style="display:none;"></button>
       <div class="theme-toggle" onclick="toggleTheme()" title="Basculer jour / nuit">
         <div class="theme-toggle-knob">
           <!-- lune (mode sombre) -->
@@ -1026,9 +1031,11 @@ textarea.form-control { resize: vertical; }
         </div>
       </div>
 
-      <div class="g31">
+      <!-- v3.18 (Gabriel, 17/11/2026) : planning | alertes + équipe du jour ; puis pension 3 jours,
+           météo et, en dernier, les chiens par jour de la semaine -->
+      <div class="g2 dash-haut" style="align-items:start;">
         <!-- Planning du jour -->
-        <div class="card">
+        <div class="card" style="margin:0;">
           <div class="card-head">
             <span class="card-title">Planning du jour</span>
             <button class="btn btn-outline" style="padding:5px 10px;font-size:11px;" onclick="nav('planning',document.querySelectorAll('.nav-item')[1])">Voir semaine</button>
@@ -1038,9 +1045,9 @@ textarea.form-control { resize: vertical; }
           </div>
         </div>
 
-        <!-- Colonne droite -->
-        <div>
-          <div class="card">
+        <!-- Colonne droite : alertes, puis qui travaille aujourd'hui -->
+        <div style="display:flex;flex-direction:column;gap:14px;min-width:0;">
+          <div class="card" style="margin:0;">
             <div class="card-head"><span class="card-title">Alertes</span>
               <button class="btn btn-outline" style="padding:5px 10px;font-size:11px;" onclick="chargerAlertes()">Actualiser</button>
             </div>
@@ -1049,35 +1056,40 @@ textarea.form-control { resize: vertical; }
             </div>
           </div>
 
-          <div class="card">
-            <div class="card-head"><span class="card-title">Pension ce soir</span>
-              <span id="pension-count" style="font-size:11px;color:var(--text-faint);"></span>
+          <div class="card" style="margin:0;">
+            <div class="card-head"><span class="card-title">Qui travaille aujourd'hui</span>
+              <span id="equipe-total" style="font-size:11px;color:var(--text-faint);"></span>
             </div>
-            <div class="card-body" id="dash-pension-body">
+            <div class="card-body" id="dash-equipe-body">
               <div style="text-align:center;padding:18px;color:var(--text-faint);font-size:12px;">Chargement…</div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="g2">
-        <div class="card">
-          <div class="card-head"><span class="card-title">Prestations — 3 jours avant et après</span></div>
-          <div class="card-body">
-            <div style="font-family:FRDisplay,Oswald,Arial Narrow,sans-serif;font-size:22px;font-weight:800;color:var(--green);margin-bottom:3px;" id="sem-total">—</div>
-            <div style="font-size:11px;color:var(--text-faint);margin-bottom:14px;" id="sem-sub">Chargement…</div>
-            <div class="bar-chart" id="sem-bars"></div>
-            <div class="bar-labels" id="sem-labels"></div>
-          </div>
+      <!-- Pension — 3 jours, à l'horizontale -->
+      <div class="card" style="margin-top:14px;">
+        <div class="card-head"><span class="card-title">Pension — 3 jours</span>
+          <span id="pension-count" style="font-size:11px;color:var(--text-faint);"></span>
         </div>
+        <div class="card-body" id="dash-pension-body">
+          <div style="text-align:center;padding:18px;color:var(--text-faint);font-size:12px;">Chargement…</div>
+        </div>
+      </div>
 
-        <div class="card">
-          <div class="card-head"><span class="card-title">Répartition des services</span>
-            <span id="repart-mois" style="font-size:11px;color:var(--text-faint);"></span>
-          </div>
-          <div class="card-body" id="dash-repartition-body">
-            <div style="text-align:center;padding:18px;color:var(--text-faint);font-size:12px;">Chargement…</div>
-          </div>
+      <!-- v3.17 : météo du jour (par créneau) et des 3 jours suivants — fr-meteo.js, migration v74 -->
+      <div class="card" id="dash-meteo-card" style="margin-top:14px;">
+        <div class="card-head"><span class="card-title">Météo — Kopstal</span></div>
+        <div class="card-body" id="dash-meteo-body"><div style="font-size:12px;color:var(--text-faint);">Chargement…</div></div>
+      </div>
+
+      <!-- En dernier : chiens par jour, semaine en cours -->
+      <div class="card" style="margin-top:14px;">
+        <div class="card-head"><span class="card-title">Semaine — chiens par jour</span>
+          <span id="semaine-total" style="font-size:11px;color:var(--text-faint);"></span>
+        </div>
+        <div class="card-body" id="dash-semaine-body">
+          <div style="text-align:center;padding:18px;color:var(--text-faint);font-size:12px;">Chargement…</div>
         </div>
       </div>
     </div>
@@ -1507,7 +1519,10 @@ textarea.form-control { resize: vertical; }
       <div class="card" style="margin-bottom:14px;">
         <div class="card-head">
           <span class="card-title">Alertes meteo &amp; diffusion</span>
-          <span id="alerte-count" style="font-size:11px;color:var(--text-faint);">—</span>
+          <span style="display:flex;align-items:center;gap:8px;">
+            <button class="rc-btn" onclick="lireMeteoMaintenant(this)" title="Lit MeteoLux et la prévision à 3 jours (automatique 3 fois par jour) — résultats dans Tableau de bord → Alertes">Lire la météo maintenant</button>
+            <span id="alerte-count" style="font-size:11px;color:var(--text-faint);">—</span>
+          </span>
         </div>
         <div class="card-body">
 
@@ -1861,6 +1876,8 @@ async function chargerAnnulationsOccurrences() {
     var { data: occ, error } = await db.from('annulations_occurrences')
       .select('*').order('created_at', { ascending: false }).limit(600);
     if (error) throw error;
+    // v3.15 : promenades remplacées par la pension / le Day Care (v72) — pas des annulations
+    occ = (occ || []).filter(function(o) { return !/^remplace_/.test(String(o.annule_par || '')); });
     if (!occ || !occ.length) {
       box.innerHTML = '<div style="padding:16px;text-align:center;color:var(--text-faint);font-size:12px;">Aucune annulation</div>';
       return;
@@ -1949,7 +1966,49 @@ async function majStatutBooking(g, statut){
     loadReservationsAdmin();
   }catch(e){ console.error(e); frAlert({ type:'erreur', titre:'Mise à jour impossible', message:'Le statut de la réservation n\'a pas été modifié.\n\nDétail : '+((e && e.message)||e) }); }
 }
-async function validerResaAdmin(i){ var g=(window._resaPending||[])[i]; if(g) majStatutBooking(g,'confirme'); }
+async function validerResaAdmin(i){
+  var g=(window._resaPending||[])[i]; if(!g) return;
+  // v3.14 : pension avec transport demandé — on décide du transport en même temps
+  var rows=g._rows||[], al=rows.some(function(r){return r.transport_aller;}), re=rows.some(function(r){return r.transport_retour;});
+  var tst=rows.map(function(r){return r.transport_statut;}).filter(Boolean)[0]||null;
+  if (g.service==='boarding' && (al||re) && tst==='a_confirmer') {
+    var choix = await choixTransportPension(g, al, re);
+    if (!choix) return;
+    var u = await db.from('reservations').update({ transport_statut: choix })
+      .eq('client_id', g.client_id).eq('service', 'boarding').eq('date_debut', g.date_debut).eq('transport_statut', 'a_confirmer');
+    if (u.error) { frAlert({ type:'erreur', titre:'Transport non enregistré', message:'La pension n\'a pas été confirmée.\n\nDétail : '+(u.error.message||'') }); return; }
+  }
+  majStatutBooking(g,'confirme');
+}
+// Fenêtre « Confirmer la pension » : transport facturé, non facturé ou refusé → statut, ou null (annulé)
+function choixTransportPension(g, al, re) {
+  return new Promise(function(fin){
+    var nb=(al?1:0)+(re?1:0), prix=nb*5.85;
+    var quoi=[al?'récupération à domicile le '+formatDateFR(String(g.date_debut).slice(0,10)):'', re?'dépose à domicile le '+formatDateFR(String(g.date_fin||g.date_debut).slice(0,10)):''].filter(Boolean).join(' et ');
+    var ov=document.createElement('div');
+    ov.className='modal-overlay open';
+    ov.innerHTML='<div class="modal-sheet" style="max-width:480px;">'
+      +'<div class="modal-title" style="margin-bottom:6px;">Confirmer la pension</div>'
+      +'<div style="font-size:12.5px;color:var(--text-dim);line-height:1.55;margin-bottom:12px;">Le client a demandé : <strong>'+msgEsc(quoi)+'</strong> ('+nb+' trajet'+(nb>1?'s':'')+').</div>'
+      +'<div class="form-label" style="margin-bottom:6px;">Transport</div>'
+      +[['confirme','Confirmé · facturé',nb+' × 5,85 € = '+prix.toFixed(2).replace('.',',')+' € TTC sur la facture du mois'],
+        ['offert','Confirmé · non facturé','Transport assuré sans frais'],
+        ['refuse','Refusé','Le client amène et reprend son chien à Kopstal']].map(function(o,k){
+          return '<label style="display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;cursor:pointer;">'
+            +'<input type="radio" name="tr-pension" value="'+o[0]+'"'+(k===0?' checked':'')+' style="margin-top:3px;accent-color:#ff5f1f;">'
+            +'<span><span style="font-size:13px;font-weight:700;">'+o[1]+'</span><br><span style="font-size:11.5px;color:var(--text-faint);">'+o[2]+'</span></span></label>';
+        }).join('')
+      +'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="btn btn-outline" data-a="non">Annuler</button><button class="btn btn-accent" data-a="ok">Confirmer la pension</button></div></div>';
+    document.body.appendChild(ov);
+    function fermer(v){ if(ov.parentNode) ov.parentNode.removeChild(ov); fin(v); }
+    ov.addEventListener('click',function(e){
+      if(e.target===ov) return fermer(null);
+      var a=e.target.getAttribute && e.target.getAttribute('data-a');
+      if(a==='non') fermer(null);
+      if(a==='ok'){ var r=ov.querySelector('input[name="tr-pension"]:checked'); fermer(r?r.value:null); }
+    });
+  });
+}
 async function refuserResaAdmin(i){ var g=(window._resaPending||[])[i]; if(!g) return; if(await frConfirm({ titre:'Refuser la réservation ?', message:'La demande en attente passera au statut « annulé ».', ok:'Refuser', danger:true })) majStatutBooking(g,'annule'); }
 
 // Recharge les données de l'écran affiché (retour d'onglet, session reprise)
@@ -2550,10 +2609,20 @@ function eur0(x) { return Math.round(+x || 0).toLocaleString('fr-LU') + ' €'; 
 function eur2(x) { return (Math.round((+x || 0) * 100) / 100).toLocaleString('fr-LU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
 async function facturesDuMois(per) {
   var r = await db.from('factures')
-    .select('id, numero, periode, total_ttc, montant_paye, statut, client_id, clients!inner(prenom, nom, is_test)')
+    .select('id, numero, periode, total_ttc, montant_paye, statut, client_id, lignes, clients!inner(prenom, nom, is_test)')
     .eq('periode', per).eq('clients.is_test', false);
   if (r.error) throw r.error;
-  return (r.data || []).filter(function(f) { return f.statut !== 'annulee' && f.statut !== 'avoir' && f.statut !== 'brouillon'; });
+  var L = r.data || [], parId = {};
+  L.forEach(function(f) { parId[f.id] = f; });
+  return L.filter(function(f) {
+    if (f.statut === 'avoir') {
+      // v3.12 : un geste commercial (NC partielle) réduit le facturé du mois, tant que sa facture est valable
+      var g = (Array.isArray(f.lignes) ? f.lignes : []).filter(function(l) { return l && l.type === 'geste'; })[0];
+      var o = g ? parId[g.geste_de] : null;
+      return !!o && o.statut !== 'annulee' && o.statut !== 'brouillon';
+    }
+    return f.statut !== 'annulee' && f.statut !== 'brouillon';
+  });
 }
 var _estimationCarte = null;
 // Estimation du mois (FR_FACT), calculée une seule fois et partagée entre la
@@ -2631,6 +2700,9 @@ function sansAccentsN(t) { return frAccentsPolice(t); }
 
 async function loadDashboardStats() {
   _estMoisPromesse = {};   // recalcul à chaque rafraîchissement du tableau de bord
+  // v3.17 : carte météo (ne bloque pas le reste)
+  if (window.FR_METEO) FR_METEO.carte(db, document.getElementById('dash-meteo-body'), { lienAlertes: function() {
+    var b = document.getElementById('dash-alertes-body'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
   var today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   var mois  = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 7);
 
@@ -3250,7 +3322,7 @@ function renderStatsFactures() {
   if (!el) return;
   var now = new Date();
   var mois = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  var encaisse = RC.paiements.filter(function(p) { return rcReel(p) && !p.annule_le && String(p.date_virement).slice(0, 7) === mois; })
+  var encaisse = RC.paiements.filter(function(p) { return rcReel(p) && !p.annule_le && !p.note_credit_id && String(p.date_virement).slice(0, 7) === mois; })   // v3.12 : geste ≠ virement
                              .reduce(function(a, p) { return a + (parseFloat(p.montant) || 0); }, 0);
   var ouvertes = RC.factures.filter(function(f) { return rcReel(f) && f.statut !== 'brouillon' && parseFloat(f.solde) > 0; });
   var du = ouvertes.reduce(function(a, f) { return a + (parseFloat(f.solde) || 0); }, 0);
@@ -3406,10 +3478,12 @@ function renderPaiements() {
   card.style.display = liste.length ? '' : 'none';
   el.innerHTML = liste.map(function(p) {
     var annule = !!p.annule_le;
+    // v3.12 : règlement par note de crédit partielle (geste commercial) — pas un virement, ne s'annule pas ici
+    var nc = p.note_credit_id ? ((String(p.note || '').match(/NC-\S+/) || ['note de crédit'])[0]) : null;
     return '<div class="rc-row" style="' + (annule ? 'opacity:.5;' : '') + '"><div class="rc-main"><div class="inv-client">' + rcEsc(rcNomClient(p.client_id)) + '</div>'
-      + '<div class="rc-meta">Virement du ' + rcDate(p.date_virement) + (p.reference ? ' · ' + rcEsc(p.reference) : '') + (annule ? ' · annulé' : '') + '</div></div>'
-      + '<div class="rc-montant" style="color:var(--green);' + (annule ? 'text-decoration:line-through;' : '') + '">' + rcEur(p.montant) + '</div>'
-      + '<div class="inv-actions">' + (annule ? '' : '<button class="rc-btn" title="Erreur de saisie : retire ce paiement et rouvre les factures concernées" onclick="annulerPaiement(\'' + p.id + '\')">Annuler</button>') + '</div></div>';
+      + '<div class="rc-meta">' + (nc ? 'Geste commercial du ' + rcDate(p.date_virement) + ' · ' + rcEsc(nc) + ' sur ' + rcEsc(p.reference || '') : 'Virement du ' + rcDate(p.date_virement) + (p.reference ? ' · ' + rcEsc(p.reference) : '')) + (annule ? (nc ? ' · retiré' : ' · annulé') : '') + '</div></div>'
+      + '<div class="rc-montant" style="color:' + (nc ? 'var(--blue, #5a9ae0)' : 'var(--green)') + ';' + (annule ? 'text-decoration:line-through;' : '') + '">' + rcEur(p.montant) + '</div>'
+      + '<div class="inv-actions">' + (annule || nc ? '' : '<button class="rc-btn" title="Erreur de saisie : retire ce paiement et rouvre les factures concernées" onclick="annulerPaiement(\'' + p.id + '\')">Annuler</button>') + '</div></div>';
   }).join('');
 }
 
@@ -5522,14 +5596,13 @@ async function openResaDetail(id, dateOccurrence) {
         opts[1].text = pens ? 'Récupération à domicile (arrivée)' : 'Aller (le matin)';
         opts[2].text = pens ? 'Dépose à domicile (départ)' : 'Retour (le soir)';
         opts[3].text = pens ? 'Récupération + dépose à domicile' : 'Aller et retour';
-        document.getElementById('detail-transport-statut').options[0].text = pens ? 'Confirmé' : 'Confirmé (facturé)';
+        // v3.14 : pension et Day Care — facturé ou non facturé au choix
         document.getElementById('detail-transport').value = r.transport_aller && r.transport_retour ? 'les_deux' : r.transport_aller ? 'aller' : r.transport_retour ? 'retour' : '';
         document.getElementById('detail-transport-statut').value = r.transport_statut || 'confirme';
-        document.getElementById('detail-transport-note').textContent = pens
-          ? (r.transport_statut === 'a_confirmer' ? 'Demande du client, en attente de votre confirmation. ' : '') + 'Pension : sur demande, sans frais automatiques.'
-          : r.transport_statut === 'a_confirmer'
-          ? 'Client hors zone : transport en attente de votre confirmation. Il n\'est facturé qu\'une fois confirmé (' + euros(5.85) + ' TTC par trajet).'
-          : euros(5.85) + ' TTC par trajet, facturé sur la facture du mois.';
+        document.getElementById('detail-transport-note').textContent = (r.transport_statut === 'a_confirmer'
+            ? (pens ? 'Demande du client, en attente de votre confirmation. ' : 'Client hors zone : transport en attente de votre confirmation. ') : '')
+          + '« Confirmé (facturé) » : ' + euros(5.85) + ' TTC par trajet sur la facture du mois'
+          + (pens ? ' (récupération le jour d\'arrivée, dépose le jour du départ)' : '') + ' · « Confirmé (non facturé) » : sans frais.';
       }
     }
 
@@ -5576,7 +5649,8 @@ function lgLigne(icone, titre, texte, couleur) {
 function lgStatutTr(st) {
   if (st === 'a_confirmer') return ' <span style="font-size:10px;background:rgba(240,180,41,0.22);color:#a86a00;padding:2px 7px;border-radius:8px;font-weight:700;">à confirmer</span>';
   if (st === 'refuse') return ' <span style="font-size:10px;background:rgba(224,90,90,0.14);color:#e05a5a;padding:2px 7px;border-radius:8px;font-weight:700;">refusé</span>';
-  if (st === 'confirme') return ' <span style="font-size:10px;background:rgba(94,201,122,0.14);color:#5ec97a;padding:2px 7px;border-radius:8px;font-weight:700;">confirmé</span>';
+  if (st === 'confirme') return ' <span style="font-size:10px;background:rgba(94,201,122,0.14);color:#5ec97a;padding:2px 7px;border-radius:8px;font-weight:700;">confirmé · facturé</span>';
+  if (st === 'offert') return ' <span style="font-size:10px;background:rgba(90,154,224,0.14);color:#5a9ae0;padding:2px 7px;border-radius:8px;font-weight:700;">confirmé · non facturé</span>';   // v3.14
   return '';
 }
 function lgAge(iso) {
@@ -5625,8 +5699,7 @@ async function completerLogistiqueResa(r) {
     }
     if (st === 'a_confirmer') {
       h += '<div style="display:flex;gap:8px;padding:6px 0 4px 32px;">'
-        + '<button class="rc-btn pay" onclick="decisionTransport(\'' + r.client_id + '\',\'' + r.date_debut + '\',\'confirme\',\'' + r.service + '\').then(function(){openResaDetail(\'' + r.id + '\',\'' + (r._occurrenceDate || r.date_debut) + '\');})">Confirmer le transport</button>'
-        + '<button class="rc-btn red" onclick="decisionTransport(\'' + r.client_id + '\',\'' + r.date_debut + '\',\'refuse\',\'' + r.service + '\').then(function(){openResaDetail(\'' + r.id + '\',\'' + (r._occurrenceDate || r.date_debut) + '\');})">Refuser</button></div>';
+        + boutonsDecisionTransport(r.client_id, r.date_debut, r.service, 'openResaDetail(\'' + r.id + '\',\'' + (r._occurrenceDate || r.date_debut) + '\')', (al ? 1 : 0) + (re ? 1 : 0)) + '</div>';
     }
 
     // Contact, adresse et accès : toujours le téléphone ; le reste si on va au domicile
@@ -5710,13 +5783,16 @@ async function editeurFraisAnnul(r) {
     var rq = await q;
     var lignes = (rq.data && rq.data.length) ? rq.data : [r];
     var ra = await db.from('annulations_occurrences').select('*').in('reservation_id', lignes.map(function(x) { return x.id; })).order('date_occurrence');
-    var occ = (ra.data || []);
+    var occTout = (ra.data || []);
+    // v3.15 : promenades remplacées par la pension / le Day Care — affichées à part, sans frais
+    var rempl = occTout.filter(function(o) { return /^remplace_/.test(String(o.annule_par || '')); });
+    var occ = occTout.filter(function(o) { return !/^remplace_/.test(String(o.annule_par || '')); });
     var rc = await db.from('chiens').select('id,nom').eq('client_id', r.client_id);
     if (currentResaDetail !== r) return;
     var nom = {}; (rc.data || []).forEach(function(d) { nom[d.id] = d.nom; });
     FA = { r: r, lignes: lignes, occ: occ, chiens: nom };
     var serie = r.statut === 'annule';
-    if (!occ.length && !serie) return;
+    if (!occ.length && !serie && !rempl.length) return;
     var occSel = String(r._occurrenceDate || '').slice(0, 10);
     var h = '';
     if (serie) {
@@ -5739,6 +5815,14 @@ async function editeurFraisAnnul(r) {
         + '<span class="badge ' + (p > 0 ? 'b-accent' : 'b-green') + '">' + p + ' %</span>'
         + '<div style="display:flex;gap:5px;flex-wrap:wrap;">' + faBoutons('seance', o.id, p) + '</div></div>';
     });
+    if (rempl.length) {
+      var rp = rempl.filter(function(o) { return o.annule_par === 'remplace_pension'; }), rd = rempl.filter(function(o) { return o.annule_par !== 'remplace_pension'; });
+      var lst = function(L) { return L.map(function(o) { return faJour(String(o.date_occurrence).slice(0, 10)); }).join(', '); };
+      h += '<div style="padding:8px 0;border-top:1px solid var(--border);font-size:12px;color:var(--text-dim);">'
+        + (rp.length ? '<div><strong>Remplacée' + (rp.length > 1 ? 's' : '') + ' par la pension</strong> : ' + lst(rp) + '</div>' : '')
+        + (rd.length ? '<div><strong>Remplacée' + (rd.length > 1 ? 's' : '') + ' par le Day Care</strong> : ' + lst(rd) + '</div>' : '')
+        + '<div class="fa-sub" style="font-size:11px;">Automatique : ni facturée, ni comptée comme annulation. Revient seule si la pension ou le Day Care est annulé.</div></div>';
+    }
     box.innerHTML = '<div class="fa-box">'
       + '<div class="fa-titre" style="font-family:FRDisplay,Oswald,Arial Narrow,sans-serif;font-size:13px;font-weight:800;letter-spacing:.04em;color:var(--accent);">Frais d\'annulation — modifiables</div>'
       + '<div class="fa-sub" style="font-size:11px;margin-bottom:4px;">La facture du mois suit automatiquement tant qu\'elle n\'est pas émise. Le client est prévenu.</div>'
@@ -7517,8 +7601,115 @@ async function decisionTransport(clientId, dateDebut, statut, service) {
   var r = await db.from('reservations').update({ transport_statut: statut })
     .eq('client_id', clientId).eq('date_debut', dateDebut).eq('service', service || 'daycare').eq('transport_statut', 'a_confirmer').select('id');
   if (r.error || !r.data || !r.data.length) { showToastAdmin('Non enregistré' + (r.error ? ' : ' + r.error.message : ''), 'red'); return; }
-  showToastAdmin(statut === 'confirme' ? '✓ Transport confirmé' : 'Transport refusé', statut === 'confirme' ? 'green' : 'amber');
+  showToastAdmin(statut === 'confirme' ? '✓ Transport confirmé · facturé' : statut === 'offert' ? '✓ Transport confirmé · non facturé' : 'Transport refusé', statut === 'refuse' ? 'amber' : 'green');
   chargerAlertes();
+}
+// v3.14 (migration v71) : localités où le transport Day Care n'est pas facturé par défaut
+// (même liste que fr_transport_offert_par_defaut en base)
+function frTransportOffertParDefaut(commune) {
+  var n = String(commune || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+  return n === 'kopstal' || n === 'bridel';
+}
+// v3.14 : décision sur un transport demandé — facturé, non facturé ou refusé.
+// nb = trajets demandés (1 ou 2) ; apres = code à exécuter après (rafraîchir un détail)
+function boutonsDecisionTransport(clientId, dateDebut, service, apres, nb) {
+  function b(statut, cls, txt) {
+    return '<button class="rc-btn ' + cls + '" onclick="event.stopPropagation();decisionTransport(\'' + clientId + '\',\'' + dateDebut + '\',\'' + statut + '\',\'' + service + '\')' + (apres ? '.then(function(){' + apres + ';})' : '') + '">' + txt + '</button>';
+  }
+  var prix = nb ? ' (' + nb + ' × 5,85 €)' : '';
+  return b('confirme', 'pay', 'Confirmer · facturé' + prix) + b('offert', '', 'Confirmer · non facturé') + b('refuse', 'red', 'Refuser');
+}
+
+// ══════════════════════════════════════════════════════════════
+//  v3.16 — MÉTÉO AUTOMATIQUE (migration v73, fonction fr-meteo)
+//  Avertissements MeteoLux (officiels : jaune, orange, rouge) et signal
+//  « à surveiller » d'après la prévision à 3 jours pour Kopstal.
+//  « Préparer le message » ouvre Messages → Alertes météo & diffusion
+//  avec la date et le modèle remplis ; Gabriel relit puis envoie.
+// ══════════════════════════════════════════════════════════════
+var METEO_AV = {};
+var METEO_LABEL_MODELE = function(k) { return (typeof MODELES_ALERTE !== 'undefined' && MODELES_ALERTE[k]) ? MODELES_ALERTE[k].label : ''; };
+function meteoQuand(a) {
+  var J = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+  function f(iso, heure) {
+    var d = new Date(iso), j = formatDateISO(d), auj = formatDateISO(new Date());
+    var dem = new Date(); dem.setDate(dem.getDate() + 1);
+    var lib = j === auj ? 'aujourd\'hui' : j === formatDateISO(dem) ? 'demain' : J[d.getDay()] + ' ' + d.getDate() + '/' + (d.getMonth() + 1);
+    return lib + (heure ? ' ' + String(d.getHours()).padStart(2, '0') + ' h' + (d.getMinutes() ? String(d.getMinutes()).padStart(2, '0') : '') : '');
+  }
+  if (a.debut && a.fin) return f(a.debut, true) + ' → ' + f(a.fin, true);
+  if (a.debut) return 'dès ' + f(a.debut, true);
+  if (a.jour) return f(a.jour + 'T12:00:00', false);
+  return '';
+}
+async function alertesMeteo() {
+  try {
+    var maintenant = new Date().toISOString(), auj = formatDateISO(new Date());
+    var r = await db.from('meteo_avertissements').select('*').neq('statut', 'ecarte').gte('jour', auj).order('jour').limit(40);
+    var r2 = await db.from('meteo_avertissements').select('*').neq('statut', 'ecarte').lt('jour', auj).gte('fin', maintenant).limit(20);
+    if (r.error) return '';   // migration v73 pas encore passée
+    var L = (r2.data || []).concat(r.data || []).filter(function(a) { return !a.fin || a.fin >= maintenant; });
+    METEO_AV = {}; L.forEach(function(a) { METEO_AV[a.id] = a; });
+    L.sort(function(x, y) {
+      var o = function(a) { return a.source === 'meteolux' ? 0 : 1; };
+      return o(x) - o(y) || String(x.debut || x.jour).localeCompare(String(y.debut || y.jour));
+    });
+    return L.map(function(a) {
+      var cls = a.source === 'prevision' ? 'alert-b' : a.couleur === 'rouge' ? 'alert-r' : a.couleur === 'orange' ? 'alert-a' : 'alert-y';
+      var fait = a.statut === 'prepare';
+      var mod = a.modele ? METEO_LABEL_MODELE(a.modele) : '';
+      return '<div class="alert ' + cls + '"' + (fait ? ' style="opacity:.65;"' : '') + '><div class="alert-dot"></div><div class="alert-body">'
+        + '<strong>' + msgEsc(a.titre) + '</strong> — ' + msgEsc(meteoQuand(a))
+        + (a.texte ? '<div style="font-size:11px;color:var(--text-dim);margin-top:3px;">' + msgEsc(a.texte) + '</div>' : '')
+        + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;">'
+        + '<button class="rc-btn" onclick="preparerMessageMeteo(\'' + a.id + '\')" title="' + msgEsc(mod ? 'Modèle : ' + mod : 'Message libre') + '">' + (fait ? 'Message préparé — rouvrir' : 'Préparer le message') + '</button>'
+        + '<button class="rc-btn" onclick="ecarterMeteo(\'' + a.id + '\')">Écarter</button></div>'
+        + '<div class="alert-time">' + (a.source === 'prevision' ? 'Prévision MET Norway pour Kopstal — signal à surveiller, pas une alerte officielle' : 'Avertissement officiel MeteoLux') + (mod ? ' · modèle proposé : ' + msgEsc(mod) : '') + '</div>'
+        + '</div></div>';
+    }).join('');
+  } catch (e) { console.log('alertes météo :', e); return ''; }
+}
+async function preparerMessageMeteo(id) {
+  var a = METEO_AV[id]; if (!a) return;
+  var auj = formatDateISO(new Date());
+  var jour = a.debut ? formatDateISO(new Date(a.debut)) : (a.jour || auj);
+  if (jour < auj) jour = auj;
+  navVers('messages');
+  setTimeout(function() {
+    var d = document.getElementById('alerte-date'), m = document.getElementById('alerte-modele');
+    if (d) d.value = jour;
+    if (m && a.modele && MODELES_ALERTE[a.modele]) m.value = a.modele; else if (m) m.value = 'libre';
+    if (typeof appliquerModeleAlerte === 'function') appliquerModeleAlerte();
+    if (typeof chargerDestinatairesAlerte === 'function') chargerDestinatairesAlerte();
+    if (typeof chargerBanniereActive === 'function') chargerBanniereActive();
+    if (d) { var card = d.closest('.card'); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    var note = document.getElementById('alerte-note');
+    if (note) {
+      note.style.display = 'block';
+      note.textContent = (note.textContent ? note.textContent + ' — ' : '') + 'Préparé depuis : ' + a.titre + ' (' + meteoQuand(a) + ').' + (jour !== auj ? ' Les modèles disent « aujourd\'hui » : adaptez le texte (ex. « demain ») avant d\'envoyer.' : ' Relisez avant d\'envoyer.');
+    }
+    showToastAdmin('Modèle rempli — relisez avant d\'envoyer', 'green');
+  }, 350);
+  if (a.statut !== 'prepare') { try { await db.from('meteo_avertissements').update({ statut: 'prepare', vu_le: new Date().toISOString() }).eq('id', id); a.statut = 'prepare'; } catch (e) {} }
+}
+async function ecarterMeteo(id) {
+  var r = await db.from('meteo_avertissements').update({ statut: 'ecarte', vu_le: new Date().toISOString() }).eq('id', id);
+  if (r.error) { showToastAdmin('Erreur : ' + r.error.message, 'red'); return; }
+  chargerAlertes();
+}
+async function lireMeteoMaintenant(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Lecture…'; }
+  try {
+    var res = await db.functions.invoke('fr-meteo', { body: {} });
+    var d = res.data || {};
+    if (res.error || !d.ok) throw new Error((d && d.erreur) || (res.error && res.error.message) || 'Erreur inconnue');
+    if (d.erreurs && d.erreurs.length) console.log('fr-meteo :', d.erreurs);
+    showToastAdmin(d.erreurs && d.erreurs.length ? 'Météo lue en partie (voir console)' : 'Météo lue : ' + d.meteolux + ' MeteoLux · ' + d.prevision + ' prévision', d.erreurs && d.erreurs.length ? 'amber' : 'green');
+    chargerAlertes();
+  } catch (e) {
+    console.log('fr-meteo :', e);
+    showToastAdmin('Lecture météo impossible (fr-meteo déployée ?)', 'red');
+  } finally { if (btn) { btn.disabled = false; btn.textContent = 'Lire la météo maintenant'; } }
 }
 
 async function chargerAlertes() {
@@ -7529,6 +7720,7 @@ async function chargerAlertes() {
 
   try {
     html += await alertesJourneesTest();   // v3.01 : décision le jour du test, dès 18 h
+    html += await alertesMeteo();          // v3.16 : MeteoLux + prévision à 3 jours (migration v73)
     // Messages clients non lus
     var nonLus = messagesData.filter(function(m){ return m.expediteur === 'client' && !m.lu; });
     if (nonLus.length) {
@@ -7618,10 +7810,9 @@ async function chargerAlertes() {
               var fin = x.date_fin_recurrence || x.date_fin;
               return '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--text-dim);margin-top:5px;">'
                 + msgEsc(nomC) + ' · ' + sens + ' · dès le ' + formatDateFR(x.date_debut) + (fin && fin !== x.date_debut ? ' → ' + formatDateFR(fin) : '')
-                + ' <button class="rc-btn pay" onclick="event.stopPropagation();decisionTransport(\'' + x.client_id + '\',\'' + x.date_debut + '\',\'confirme\',\'' + x.service + '\')">Confirmer</button>'
-                + '<button class="rc-btn red" onclick="event.stopPropagation();decisionTransport(\'' + x.client_id + '\',\'' + x.date_debut + '\',\'refuse\',\'' + x.service + '\')">Refuser</button></div>';
+                + ' ' + boutonsDecisionTransport(x.client_id, x.date_debut, x.service, null, (x.transport_aller ? 1 : 0) + (x.transport_retour ? 1 : 0)) + '</div>';
             }).join('')
-          + '<div class="alert-time">Day Care hors zone : 5,85 € TTC par trajet, facturé une fois confirmé · Pension : sans frais automatiques</div>'
+          + '<div class="alert-time">« Facturé » : 5,85 € TTC par trajet sur la facture du mois · « Non facturé » : transport assuré sans frais (modifiable dans le détail)</div>'
           + '</div></div>';
       }
     } catch (eTr) { /* v39 absente */ }
@@ -7780,193 +7971,212 @@ function montantParSeance(r) {
   return n > 0 ? m / n : m;
 }
 
+// ══════════════════════════════════════════════════════════════
+//  v3.18 — BLOCS DU TABLEAU DE BORD (Gabriel, 17/11/2026)
+//  Pension sur 3 jours (à l'horizontale), qui travaille aujourd'hui
+//  (missions, chiens, clés, journée démarrée, absents) et, en dernier,
+//  les chiens par jour de la semaine en cours. « Prestations — 3 jours »
+//  et « Répartition des services » sont retirés (la répartition reste
+//  dans Statistiques).
+//  Mission = une sortie Dog Walking d'un employé sur un créneau (matin,
+//  midi, après-midi), quel que soit le nombre de chiens.
+// ══════════════════════════════════════════════════════════════
+function dashEsc(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function dashTag(t, c) { return '<span style="display:inline-block;padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;background:' + c + '22;color:' + c + ';">' + t + '</span>'; }
+function dashPlusJours(iso, n) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return formatDateISO(d); }
+var DASH_JOURS = ['Dim.', 'Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.'];
+var DASH_JOURS_L = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+// Chiens d'une ligne de réservation (une ligne par chien, ou « tous les chiens » du client)
+function dashChiensLigne(r, CH) {
+  if (r.chien_id) return [{ id: r.chien_id, nom: (CH.parIdObj[r.chien_id] || {}).nom || 'Chien' }];
+  return (CH.actifsClient[r.client_id] || []).map(function(c) { return { id: c.id, nom: c.nom || 'Chien' }; });
+}
+async function dashChiens(clientIds) {
+  var out = { parIdObj: {}, actifsClient: {} };
+  var ids = Object.keys(clientIds || {});
+  for (var i = 0; i < ids.length; i += 150) {
+    var r = await db.from('chiens').select('id,nom,race,client_id,actif').in('client_id', ids.slice(i, i + 150));
+    (r.data || []).forEach(function(c) {
+      out.parIdObj[c.id] = c;
+      if (c.actif !== false) (out.actifsClient[c.client_id] = out.actifsClient[c.client_id] || []).push(c);
+    });
+  }
+  return out;
+}
+
 async function chargerBlocsDashboard() {
   var today = formatDateISO(new Date());
+  try { await assurerCalendrier(); } catch (e) {}
+  var lundi = (function() { var d = new Date(today + 'T12:00:00'), w = (d.getDay() + 6) % 7; d.setDate(d.getDate() - w); return formatDateISO(d); })();
+  var dimanche = dashPlusJours(lundi, 6);
+  var debut = lundi < today ? lundi : today, fin = dashPlusJours(today, 2) > dimanche ? dashPlusJours(today, 2) : dimanche;
 
-  // ── Pension ce soir ──
+  // Réservations de la fenêtre (semaine + 3 jours de pension), clients test exclus
+  var resas = [], tests = [];
   try {
-    var body = document.getElementById('dash-pension-body');
-    await assurerCalendrier();
-    var { data: pens } = await db.from('reservations')
-      .select('id,service,creneau,statut,date_debut,date_fin,jours_recurrence,date_fin_recurrence,dates_exclues,client_id,chien_id')
-      .eq('service', 'boarding')
-      .lte('date_debut', today).gte('date_fin', today)
-      .neq('statut', 'annule');
+    var r = await db.from('reservations')
+      .select('id,service,creneau,statut,date_debut,date_fin,jours_recurrence,date_fin_recurrence,dates_exclues,client_id,chien_id,ranger_id,ranger_nom,transport_aller,transport_retour,transport_statut')
+      .lte('date_debut', fin).gte('date_fin', debut).neq('statut', 'annule');
+    if (r.error) r = await db.from('reservations')
+      .select('id,service,creneau,statut,date_debut,date_fin,jours_recurrence,date_fin_recurrence,dates_exclues,client_id,chien_id,ranger_id,ranger_nom')
+      .lte('date_debut', fin).gte('date_fin', debut).neq('statut', 'annule');
+    resas = r.data || [];
+    try { tests = await idsClientsTest(); } catch (e) { tests = []; }
+    resas = resas.filter(function(x) { return tests.indexOf(x.client_id) === -1; });
+  } catch (e) { console.log('tableau de bord — réservations :', e); }
+  var cidSet = {}; resas.forEach(function(x) { if (x.client_id) cidSet[x.client_id] = 1; });
+  var CH = { parIdObj: {}, actifsClient: {} }, CL = {};
+  try {
+    CH = await dashChiens(cidSet);
+    var ids = Object.keys(cidSet);
+    for (var i = 0; i < ids.length; i += 150) {
+      var rc = await db.from('clients').select('*').in('id', ids.slice(i, i + 150));
+      (rc.data || []).forEach(function(c) { CL[c.id] = c; });
+    }
+  } catch (e) { console.log('tableau de bord — chiens/clients :', e); }
 
-    // Ce soir = une nuit : le chien qui repart aujourd'hui n'est plus compté
-    pens = filterResasForDay(pens || [], today, { nuits: true });
+  dashPension(resas, CH, CL, today);
+  dashEquipe(resas, CH, CL, today);
+  dashSemaine(resas, CH, lundi, today);
+}
 
-    if (body) {
-      if (!pens.length) {
-        body.innerHTML = '<div style="text-align:center;padding:18px;color:var(--text-faint);font-size:12px;">Aucun chien en pension ce soir</div>';
-        var pc = document.getElementById('pension-count');
-        if (pc) pc.textContent = '';
-      } else {
-        var cids = [...new Set(pens.filter(function(r){return r.client_id;}).map(function(r){return r.client_id;}))];
-        var dids = [...new Set(pens.filter(function(r){return r.chien_id;}).map(function(r){return r.chien_id;}))];
-        var cMap = {}, dMap = {}, dogsByClient = {};
-        if (cids.length) {
-          var rc = await db.from('clients').select('id,prenom,nom').in('id', cids);
-          (rc.data || []).forEach(function(c){ cMap[c.id] = c; });
-          var rd2 = await db.from('chiens').select('id,nom,race,client_id').in('client_id', cids);
-          (rd2.data || []).forEach(function(d){ dMap[d.id] = d; (dogsByClient[d.client_id] = dogsByClient[d.client_id] || []).push(d); });
-        }
-        if (dids.length) {
-          var rd = await db.from('chiens').select('id,nom,race,client_id').in('id', dids);
-          (rd.data || []).forEach(function(d){ dMap[d.id] = d; });
-        }
-
-        var lignes = [];
-        pens.forEach(function(r) {
-          var deb = new Date(r.date_debut + 'T00:00:00');
-          var fin = new Date((r.date_fin || r.date_debut) + 'T00:00:00');
-          var nuitTotal = Math.max(1, Math.round((fin - deb) / 86400000));
-          var nuitNum   = Math.max(1, Math.round((new Date(today + 'T00:00:00') - deb) / 86400000) + 1);
-          var c = r.client_id ? cMap[r.client_id] : null;
-          var proprio = c ? (c.prenom + ' ' + (c.nom ? c.nom[0] + '.' : '')) : '—';
-          var chiens = r.chien_id
-            ? (dMap[r.chien_id] ? [dMap[r.chien_id]] : [])
-            : (dogsByClient[r.client_id] || []);
-          if (!chiens.length) chiens = [{ nom: 'Chien', race: '' }];
-          chiens.forEach(function(d) {
-            lignes.push('<div class="boarding-row">'
-              + '<div style="flex:1;"><div class="b-dog-name">' + (d.nom || 'Chien') + '</div>'
-              + '<div class="b-dog-info">' + (d.race || 'Race non renseignée') + ' · ' + proprio + '</div></div>'
-              + '<span class="badge b-blue">Nuit ' + Math.min(nuitNum, nuitTotal) + '/' + nuitTotal + '</span>'
-              + '</div>');
-          });
+// ── Pension — 3 jours, à l'horizontale ──
+function dashPension(resas, CH, CL, today) {
+  var body = document.getElementById('dash-pension-body'), pc = document.getElementById('pension-count');
+  if (!body) return;
+  try {
+    var pens = resas.filter(function(r) { return r.service === 'boarding' && r.statut !== 'en_attente' && r.statut !== 'refuse'; });
+    var attente = resas.filter(function(r) { return r.service === 'boarding' && r.statut === 'en_attente'; });
+    var dim = 'color:var(--text-faint);';
+    var cols = [0, 1, 2].map(function(k) {
+      var d = dashPlusJours(today, k), dt = new Date(d + 'T12:00:00');
+      var titre = k === 0 ? 'Ce soir · ' + DASH_JOURS[dt.getDay()].toLowerCase() + ' ' + dt.getDate() : (k === 1 ? 'Demain · ' : '') + DASH_JOURS_L[dt.getDay()] + ' ' + dt.getDate();
+      var nuit = [], arrivees = [], departs = [], presents = [];
+      pens.forEach(function(r) {
+        var deb = String(r.date_debut).slice(0, 10), fn = String(r.date_fin || r.date_debut).slice(0, 10);
+        var chiens = dashChiensLigne(r, CH), c = CL[r.client_id] || {};
+        var proprio = (c.prenom || '') + (c.nom ? ' ' + c.nom.charAt(0) + '.' : '');
+        chiens.forEach(function(ch) {
+          var item = { nom: ch.nom, proprio: proprio, r: r, deb: deb, fin: fn };
+          if (d === fn && fn > deb) departs.push(item);
+          if (d >= deb && d < fn) { nuit.push(item); if (d === deb) arrivees.push(item); else presents.push(item); }
+          else if (d === deb && fn <= deb) { nuit.push(item); arrivees.push(item); }
         });
-        body.innerHTML = lignes.join('');
-        var pc2 = document.getElementById('pension-count');
-        if (pc2) pc2.textContent = lignes.length + (lignes.length > 1 ? ' chiens' : ' chien');
-      }
-    }
-  } catch(e) { console.error('pension ce soir:', e); }
-
-  // ── Prestations sur 7 jours, aujourd'hui au milieu (v2.91 : J-3 → J+3) ──
-  try {
-    var auj7 = new Date(); auj7.setHours(0,0,0,0);
-    var deb7 = new Date(auj7); deb7.setDate(deb7.getDate() - 3);
-    var fin7 = new Date(auj7); fin7.setDate(fin7.getDate() + 3);
-    await assurerCalendrier();
-    var testsCA = await idsClientsTest();   // exclus du chiffre d'affaires, pas du nombre de séances
-    var { data: r7 } = await db.from('reservations')
-      .select('id,service,creneau,statut,date_debut,date_fin,jours_recurrence,date_fin_recurrence,dates_exclues,client_id,chien_id,montant_ttc,nb_seances')
-      .lte('date_debut', formatDateISO(fin7)).gte('date_fin', formatDateISO(deb7));
-
-    var jours = [], maxN = 0, totalN = 0, totalEur = 0;
-    for (var i = 0; i < 7; i++) {
-      var d = new Date(deb7); d.setDate(deb7.getDate() + i);
-      var iso = formatDateISO(d);
-      var duJour = filterResasForDay(r7 || [], iso, { nuits: true });
-      var eur = 0;
-      duJour.forEach(function(r){ if (testsCA.indexOf(r.client_id) === -1) eur += montantParSeance(r); });
-      var ps = { walking: 0, daycare: 0, boarding: 0 };
-      duJour.forEach(function(r){ ps[r.service] = (ps[r.service] || 0) + 1; });
-      jours.push({ iso: iso, label: JOURS_FR[d.getDay()][0], n: duJour.length, eur: eur, ps: ps, date: new Date(d) });
-      if (duJour.length > maxN) maxN = duJour.length;
-      totalN += duJour.length;
-      totalEur += eur;
-    }
-
-    var bars = document.getElementById('sem-bars');
-    var labels = document.getElementById('sem-labels');
-    if (bars) {
-      bars.innerHTML = jours.map(function(j, idx) {
-        var h = maxN > 0 ? Math.max(6, Math.round(j.n / maxN * 100)) : 4;
-        var hi = (idx === 3) ? ' hi' : '';
-        return '<div class="bar-col' + hi + '" style="height:' + h + '%;cursor:pointer;" onmouseenter="bulleJour(event,' + idx + ')" onmouseleave="cacherBulleJour()" onclick="cacherBulleJour();navVers(\'planning\');ouvrirJourPlanning(' + (idx - 3) + ')"></div>';
-      }).join('');
-      window._joursPrestations = jours;
-    }
-    if (labels) labels.innerHTML = jours.map(function(j, idx){ return '<div class="bar-lbl"' + (idx === 3 ? ' style="color:var(--accent);font-weight:700;"' : '') + '>' + (idx === 3 ? 'Auj.' : j.label) + '</div>'; }).join('');
-    var st = document.getElementById('sem-total');
-    if (st) st.textContent = totalN + (totalN > 1 ? ' prestations' : ' prestation');
-    var ss = document.getElementById('sem-sub');
-    if (ss) ss.textContent = totalEur > 0
-      ? '3 jours passés, aujourd\'hui, 3 jours à venir · ' + euroAdmin(totalEur) + ' estimés (TTC)'
-      : '3 jours passés, aujourd\'hui, 3 jours à venir · montants non chiffrés';
-  } catch(e) { console.error('activite 7 jours:', e); }
-
-  // ── Répartition des services (mois en cours) ──
-  try {
-    var now = new Date();
-    var m0 = new Date(now.getFullYear(), now.getMonth(), 1);
-    var m1 = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    await assurerCalendrier();
-    var testsCA2 = await idsClientsTest();
-    var { data: rm } = await db.from('reservations')
-      .select('id,service,creneau,statut,date_debut,date_fin,jours_recurrence,date_fin_recurrence,dates_exclues,client_id,chien_id,montant_ttc,nb_seances,annulation_tardive,facture_pourcentage')
-      .lte('date_debut', formatDateISO(m1)).gte('date_fin', formatDateISO(m0));
-
-    var parSvc = { walking:{n:0,eur:0}, daycare:{n:0,eur:0}, boarding:{n:0,eur:0} };
-    for (var d2 = new Date(m0); d2 <= m1; d2.setDate(d2.getDate() + 1)) {
-      filterResasForDay(rm || [], formatDateISO(d2), { nuits: true }).forEach(function(r) {
-        var k = parSvc[r.service] || (parSvc[r.service] = { n:0, eur:0 });
-        k.n++; if (testsCA2.indexOf(r.client_id) === -1) k.eur += montantParSeance(r);
       });
-    }
-    var totalN2 = parSvc.walking.n + parSvc.daycare.n + parSvc.boarding.n;
-
-    // Montants (v2.53) : même moteur que la facture et la carte « Estimation »,
-    // comptes test exclus. Le nombre de prestations, lui, compte tout.
-    var montantsFact = false;
-    try {
-      if (window.FR_FACT) {
-        var estR = await estimationMois(perMois(0));
-        parSvc.walking.eur = parSvc.daycare.eur = parSvc.boarding.eur = 0;
-        (estR.clients || []).forEach(function (c) {
-          (c.lignes || []).forEach(function (l) {
-            if (l.type === 'prestation' && parSvc[l.service]) parSvc[l.service].eur += (+l.total || 0);
-          });
-        });
-        montantsFact = true;
+      function transport(it, sens) {
+        var r = it.r; if (!r.transport_statut || r.transport_statut === 'refuse') return '';
+        var oui = sens === 'aller' ? r.transport_aller : r.transport_retour; if (!oui) return '';
+        var lib = sens === 'aller' ? 'récupération à domicile' : 'dépose à domicile';
+        return ' · ' + lib + (r.transport_statut === 'confirme' ? ' (facturé)' : r.transport_statut === 'offert' ? ' (non facturé)' : ' (à confirmer)');
       }
-    } catch (ef) { console.log('repartition montants:', ef); }
-
-    // Annulations du mois, comptes test exclus (v2.52). « Tardives » = facturables
-    // selon les CGV : leur montant est estimé, la facture du mois les reprendra.
-    var resaParId = {}; (rm || []).forEach(function(r){ resaParId[r.id] = r; });
-    var annulSerie = (rm || []).filter(function(r){ return r.statut === 'annule' && testsCA2.indexOf(r.client_id) === -1; });
-    var tardSerie = annulSerie.filter(function(r){ return r.annulation_tardive; });
-    var tardives = tardSerie.length, montantTard = 0;
-    tardSerie.forEach(function(r){ montantTard += montantParSeance(r) * (parseInt(r.facture_pourcentage, 10) || 100) / 100; });
-    var totalAnnul = annulSerie.length;
-    try {
-      var { data: ao } = await db.from('annulations_occurrences')
-        .select('id,reservation_id,date_occurrence,annulation_tardive,facture_pourcentage')
-        .gte('date_occurrence', formatDateISO(m0)).lte('date_occurrence', formatDateISO(m1));
-      (ao || []).forEach(function(a) {
-        var r = resaParId[a.reservation_id];
-        if (r && testsCA2.indexOf(r.client_id) !== -1) return;
-        totalAnnul++;
-        if (a.annulation_tardive) { tardives++; if (r) montantTard += montantParSeance(r) * (parseInt(a.facture_pourcentage, 10) || 0) / 100; }
-      });
-    } catch(eo) {}
-
-    var libelles = { walking:['Dog Walking','var(--green)'], daycare:['Day Care','var(--accent)'], boarding:['Boarding','var(--blue)'] };
-    var html = '';
-    ['walking','daycare','boarding'].forEach(function(k) {
-      var pct = totalN2 > 0 ? Math.round(parSvc[k].n / totalN2 * 100) : 0;
-      html += '<div class="prog-row">'
-        + '<div class="prog-head"><span>' + libelles[k][0] + '</span>'
-        + '<span style="color:' + libelles[k][1] + ';">' + pct + ' % · ' + parSvc[k].n + ' · ' + euroAdmin(parSvc[k].eur) + '</span></div>'
-        + '<div class="prog-track"><div class="prog-fill" style="width:' + pct + '%;background:' + libelles[k][1] + ';"></div></div>'
-        + '</div>';
+      function nuitDe(it) {
+        var n = Math.max(1, Math.round((new Date(it.fin + 'T12:00:00') - new Date(it.deb + 'T12:00:00')) / 864e5));
+        var i = Math.round((new Date(d + 'T12:00:00') - new Date(it.deb + 'T12:00:00')) / 864e5) + 1;
+        return 'nuit ' + Math.min(i, n) + '/' + n;
+      }
+      var L = [];
+      arrivees.forEach(function(it) { L.push(dashTag('arrivée', '#5ec97a') + ' ' + dashEsc(it.nom) + '<div style="' + dim + 'font-size:11px;">' + dashEsc(it.proprio) + dashEsc(transport(it, 'aller')) + '</div>'); });
+      departs.forEach(function(it) { L.push(dashTag('départ', '#ff5f1f') + ' ' + dashEsc(it.nom) + '<div style="' + dim + 'font-size:11px;">' + dashEsc(it.proprio) + dashEsc(transport(it, 'retour')) + '</div>'); });
+      if (presents.length) L.push(presents.map(function(it) { return dashEsc(it.nom) + ' <span style="' + dim + 'font-size:11px;">' + nuitDe(it) + '</span>'; }).join(' · '));
+      if (!L.length) L.push('<span style="' + dim + '">Aucun chien</span>');
+      var auj = k === 0;
+      return '<div style="background:var(--surface2);border-radius:12px;padding:12px;min-width:0;' + (auj ? 'box-shadow:inset 0 0 0 1.5px var(--accent);' : '') + '">'
+        + '<div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;' + (auj ? 'color:var(--accent);font-weight:700;' : dim) + '">' + titre + '</div>'
+        + '<div style="font-family:FRDisplay,Oswald,\'Arial Narrow\',sans-serif;font-size:26px;font-weight:800;margin:2px 0 6px;">' + nuit.length + ' <span style="font-size:12px;font-family:inherit;font-weight:400;' + dim + '">chien' + (nuit.length > 1 ? 's' : '') + (k === 0 ? ' ce soir' : '') + '</span></div>'
+        + L.map(function(l) { return '<div style="font-size:12px;margin-top:5px;line-height:1.35;">' + l + '</div>'; }).join('') + '</div>';
     });
-    html += '<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-size:11px;color:var(--text-faint);">'
-      + '<span>Annulations ce mois : <strong style="color:' + (totalAnnul ? 'var(--red)' : 'var(--text-faint)') + ';">' + totalAnnul + '</strong></span>'
-      + '<span title="Annulations hors délai, facturables selon les CGV (comptes test exclus)">Annulations tardives : <strong style="color:' + (tardives ? 'var(--red)' : 'var(--text-faint)') + ';">' + tardives + (montantTard > 0 ? ' · ' + euroAdmin(montantTard) : '') + '</strong></span>'
-      + '</div>';
-    html += '<div style="margin-top:6px;font-size:10.5px;color:var(--text-faint);">Montants hors comptes test' + (montantsFact ? '' : ' (estimation simplifiée)') + '</div>';
-    if (totalN2 === 0) {
-      html = '<div style="text-align:center;padding:18px;color:var(--text-faint);font-size:12px;">Aucune prestation ce mois</div>' + html;
-    }
-    var rb = document.getElementById('dash-repartition-body');
-    if (rb) rb.innerHTML = html;
-    var rmo = document.getElementById('repart-mois');
-    if (rmo) rmo.textContent = MOIS_FR[now.getMonth()] + ' ' + now.getFullYear();
-  } catch(e) { console.error('repartition services:', e); }
+    body.innerHTML = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">' + cols.join('') + '</div>'
+      + (attente.length ? '<div style="font-size:11.5px;margin-top:8px;color:var(--amber,#f0b429);cursor:pointer;" onclick="navVers(\'reservations\')">' + attente.length + ' demande' + (attente.length > 1 ? 's' : '') + ' de pension à valider — Réservations</div>' : '');
+    if (pc) pc.textContent = '';
+  } catch (e) { console.error('pension 3 jours :', e); body.innerHTML = '<div style="padding:14px;color:var(--text-faint);font-size:12px;">Pension indisponible.</div>'; }
+}
+
+// ── Qui travaille aujourd'hui ──
+async function dashEquipe(resas, CH, CL, today) {
+  var body = document.getElementById('dash-equipe-body'), tot = document.getElementById('equipe-total');
+  if (!body) return;
+  try {
+    var staff = (await db.from('staff').select('id,prenom,nom,role,actif').order('prenom')).data || [];
+    staff = staff.filter(function(s) { return s.actif !== false; });
+    staff.forEach(function(s) { PRENOMS_STAFF[s.id] = s.prenom; });
+    try { await chargerAffectations(today, today); } catch (e) {}
+    var conges = [];
+    if (window.FR_REMPL) { try { await FR_REMPL.charger(db, today, today); conges = FR_REMPL.conges().filter(function(c) { return c.debut <= today && c.fin >= today; }); } catch (e) {} }
+    var km = {};
+    try { ((await db.from('kilometrage').select('staff_id,heure_debut,heure_fin,created_at').eq('date', today)).data || []).forEach(function(k) { km[k.staff_id] = k; }); } catch (e) {}
+    var CREN = { matin: ['matin', '9 h', 0], midi: ['midi', '12 h', 1], apmidi: ['après-midi', '14 h 30', 2] };
+    var jour = filterResasForDay(resas, today);
+    var parS = {};   // clé ranger → { nom, creneaux:{}, chiens:{}, cles:{} }
+    var kopstal = { dc: {}, pens: {} };
+    jour.forEach(function(r) {
+      var chiens = dashChiensLigne(r, CH);
+      if (r.service !== 'walking') {
+        chiens.forEach(function(c) { (r.service === 'daycare' ? kopstal.dc : kopstal.pens)[c.id] = 1; });
+        return;
+      }
+      var e = rangerSeance(r, today);
+      var cle = e.sansRemplacant ? '__aucun__' : (e.id || e.prenom || '__aucun__');
+      var x = parS[cle] = parS[cle] || { nom: e.sansRemplacant ? 'Sans ranger' : (e.prenom || 'Non attribué'), id: e.id, creneaux: {}, chiens: {}, cles: {}, remplace: e.remplace || null };
+      x.creneaux[r.creneau || 'autre'] = 1;
+      chiens.forEach(function(c) { x.chiens[c.id] = 1; });
+      var cl = CL[r.client_id]; if (cl && cl.acces_cle) x.cles[r.client_id] = 1;
+    });
+    // Pension du soir (une nuit) pour la ligne Kopstal
+    filterResasForDay(resas.filter(function(r) { return r.service === 'boarding'; }), today, { nuits: true }).forEach(function(r) { dashChiensLigne(r, CH).forEach(function(c) { kopstal.pens[c.id] = 1; }); });
+    var dim = 'color:var(--text-faint);';
+    var lignes = Object.keys(parS).map(function(k) { return parS[k]; }).sort(function(a, b) { return a.nom.localeCompare(b.nom, 'fr'); });
+    var totM = 0, totC = 0, totK = 0, h = '';
+    lignes.forEach(function(x, i) {
+      var cr = Object.keys(x.creneaux).sort(function(a, b) { return ((CREN[a] || [0, 0, 9])[2]) - ((CREN[b] || [0, 0, 9])[2]); });
+      var nM = cr.length, nC = Object.keys(x.chiens).length, nK = Object.keys(x.cles).length;
+      totM += nM; totC += nC; totK += nK;
+      var s = staff.filter(function(t) { return t.id === x.id || (!x.id && t.prenom === x.nom); })[0] || {};
+      var k = s.id ? km[s.id] : null;
+      var statut = k ? (k.heure_fin ? dashTag('terminé ' + new Date(k.heure_fin).toTimeString().slice(0, 5), '#5a9ae0') : dashTag('démarré ' + new Date(k.heure_debut || k.created_at).toTimeString().slice(0, 5), '#5ec97a'))
+        : (x.nom === 'Sans ranger' || x.nom === 'Non attribué' ? dashTag('à attribuer', '#e05a5a') : dashTag('pas démarré', '#f0b429'));
+      h += '<div style="display:flex;align-items:center;gap:12px;padding:10px 0;' + (i ? 'border-top:1px solid var(--border);' : '') + '">'
+        + '<div style="width:34px;height:34px;border-radius:10px;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:12px;flex-shrink:0;">' + dashEsc(x.nom.slice(0, 2).toUpperCase()) + '</div>'
+        + '<div style="flex:1;min-width:0;"><div style="font-size:13.5px;font-weight:700;">' + dashEsc(x.nom) + (s.role ? ' <span style="font-weight:400;font-size:11.5px;' + dim + '">· ' + dashEsc(s.role === 'admin' ? 'admin' : s.role === 'caretaker' ? 'caretaker' : 'ranger') + '</span>' : '') + '</div>'
+        + '<div style="font-size:12px;' + dim + '">' + nM + ' mission' + (nM > 1 ? 's' : '') + ' : ' + cr.map(function(c) { return CREN[c] ? CREN[c][0] + ' ' + CREN[c][1] : c; }).join(', ')
+        + (x.remplace ? ' · remplace ' + dashEsc(x.remplace) : '') + '</div></div>'
+        + '<div style="text-align:right;font-size:12.5px;line-height:1.5;white-space:nowrap;"><div><strong>' + nC + '</strong> chien' + (nC > 1 ? 's' : '') + '</div>'
+        + '<div style="' + (nK ? 'color:#f0b429;font-weight:700;' : dim) + '">' + FR_ICO('cle', 12) + ' ' + nK + ' clé' + (nK > 1 ? 's' : '') + '</div></div>'
+        + '<div style="flex-shrink:0;">' + statut + '</div></div>';
+    });
+    var nDc = Object.keys(kopstal.dc).length, nPe = Object.keys(kopstal.pens).length;
+    if (nDc || nPe) h += '<div style="padding:10px 0 0;' + (lignes.length ? 'border-top:1px solid var(--border);' : '') + 'font-size:12px;' + dim + '">À Kopstal : <strong style="color:var(--text);">' + nDc + '</strong> en Day Care · <strong style="color:var(--text);">' + nPe + '</strong> en pension ce soir</div>';
+    if (conges.length) h += '<div style="padding:8px 0 0;font-size:12px;' + dim + '">Absent' + (conges.length > 1 ? 's' : '') + ' : ' + conges.map(function(c) {
+      return '<strong style="color:var(--text);">' + dashEsc(c.absent_prenom || '') + '</strong> (jusqu\'au ' + c.fin.slice(8, 10) + '/' + c.fin.slice(5, 7) + ')'; }).join(', ') + '</div>';
+    if (!h) h = '<div style="text-align:center;padding:18px;' + dim + 'font-size:12px;">Aucune mission aujourd\'hui</div>';
+    body.innerHTML = h;
+    if (tot) tot.textContent = totM ? totM + ' mission' + (totM > 1 ? 's' : '') + ' · ' + totC + ' chien' + (totC > 1 ? 's' : '') + ' · ' + totK + ' clé' + (totK > 1 ? 's' : '') : '';
+  } catch (e) { console.error('équipe du jour :', e); body.innerHTML = '<div style="padding:14px;color:var(--text-faint);font-size:12px;">Équipe indisponible.</div>'; }
+}
+
+// ── Semaine — chiens par jour (en dernier) ──
+function dashSemaine(resas, CH, lundi, today) {
+  var body = document.getElementById('dash-semaine-body'), tot = document.getElementById('semaine-total');
+  if (!body) return;
+  try {
+    var total = 0, dim = 'color:var(--text-faint);';
+    var cases = [0, 1, 2, 3, 4, 5, 6].map(function(k) {
+      var d = dashPlusJours(lundi, k), dt = new Date(d + 'T12:00:00'), vus = {};
+      // Promenade et Day Care : séances du jour ; pension : la nuit (chien présent le soir)
+      filterResasForDay(resas.filter(function(r) { return r.service !== 'boarding'; }), d).forEach(function(r) { dashChiensLigne(r, CH).forEach(function(c) { vus[c.id] = 1; }); });
+      filterResasForDay(resas.filter(function(r) { return r.service === 'boarding' && r.statut !== 'en_attente'; }), d, { nuits: true }).forEach(function(r) { dashChiensLigne(r, CH).forEach(function(c) { vus[c.id] = 1; }); });
+      var n = Object.keys(vus).length; total += n;
+      var auj = d === today, passe = d < today;
+      return '<div onclick="navVers(\'planning\')" title="Ouvrir le planning" style="background:var(--surface2);border-radius:10px;padding:9px 4px;text-align:center;cursor:pointer;min-width:0;'
+        + (auj ? 'box-shadow:inset 0 0 0 1.5px var(--accent);' : '') + (passe ? 'opacity:.55;' : '') + '">'
+        + '<div style="font-size:10.5px;' + (auj ? 'color:var(--accent);font-weight:700;' : dim) + '">' + DASH_JOURS[dt.getDay()] + ' ' + dt.getDate() + '</div>'
+        + '<div style="font-family:FRDisplay,Oswald,\'Arial Narrow\',sans-serif;font-size:22px;font-weight:800;color:' + (auj ? 'var(--accent)' : 'var(--text)') + ';">' + n + '</div>'
+        + '<div style="font-size:10px;' + dim + '">chien' + (n > 1 ? 's' : '') + '</div></div>';
+    });
+    body.innerHTML = '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;">' + cases.join('') + '</div>'
+      + '<div style="font-size:11px;margin-top:8px;' + dim + '">Chiens différents par jour : promenades, Day Care et pension (le soir) · clic → planning</div>';
+    var dl = new Date(lundi + 'T12:00:00'), dd = new Date(dashPlusJours(lundi, 6) + 'T12:00:00');
+    if (tot) tot.textContent = total + ' chiens-jours · ' + dl.getDate() + '–' + dd.getDate() + ' ' + MOIS_FR[dd.getMonth()].toLowerCase();
+  } catch (e) { console.error('semaine :', e); body.innerHTML = '<div style="padding:14px;color:var(--text-faint);font-size:12px;">Semaine indisponible.</div>'; }
 }
 
 // Charger au démarrage
@@ -7987,6 +8197,7 @@ document.addEventListener('DOMContentLoaded', function() {
   });
   chargerBlocsDashboard();
   setInterval(chargerBlocsDashboard, 5 * 60 * 1000);
+  if (window.FR_METEO) FR_METEO.pastilleAuto(db, document.getElementById('meteo-pastille'));   // v3.18
   majCompteursSidebar();
   setInterval(majCompteursSidebar, 2 * 60 * 1000);
   setInterval(function() {
@@ -8014,6 +8225,7 @@ function nouvelleResaPourClient(clientId) {
     var c = resaClientsCache.find(function(x) { return x.id === clientId; });
     if (!c) return;
     window._resaClientHZ = !!c.hors_zone;
+    window._resaClientOffert = frTransportOffertParDefaut(c.commune);   // v3.14
     selectResaClient(c.id, (c.prenom || '') + ' ' + (c.nom || ''), c.commune || '—', c.client_fidele);
     majTransportResaInfo();
   });
@@ -8048,6 +8260,7 @@ async function ouvrirNouvelleReservationAdmin() {
   document.querySelectorAll('#resa-jours-group input[type=checkbox]').forEach(function(cb){ cb.checked=false; });
   document.getElementById('resa-transport').value = '';
   window._resaClientHZ = false;
+  window._resaClientOffert = false;
   // Libellés des services avec les tarifs de base en vigueur (Paramètres)
   var optS = document.getElementById('resa-service').options;
   for (var k = 0; k < optS.length; k++) {
@@ -8113,6 +8326,7 @@ function choisirResaClient(i) {
   var x = (window._resaChoix || [])[i];
   if (!x) return;
   window._resaClientHZ = !!x.c.hors_zone;
+  window._resaClientOffert = frTransportOffertParDefaut(x.c.commune);   // v3.14
   selectResaClient(x.c.id, (x.c.prenom || '') + ' ' + (x.c.nom || ''), x.c.commune || '—', x.c.client_fidele, x.chienId);
   majTransportResaInfo();
 }
@@ -8167,7 +8381,8 @@ function majTransportResaInfo() {
   if (!el) return;
   var ht = parseFloat((FR_PARAMS && FR_PARAMS.transport_daycare_ht) || 5) || 5;
   el.textContent = eur2(ht) + ' HT (' + eur2(Math.round(ht * (1 + (FR_PARAMS.tva || 0.17)) * 100) / 100) + ' TTC) par trajet'
-    + (window._resaClientHZ ? ' · client hors zone : créé par vous, le transport est confirmé d\'office' : '');
+    + (window._resaClientOffert ? ' · client de Kopstal / Bridel : transport non facturé par défaut (modifiable dans le détail de la réservation)'
+       : window._resaClientHZ ? ' · client hors zone : créé par vous, le transport est confirmé d\'office' : '');
   function eur2(x) { return x.toFixed(2).replace('.', ',') + ' €'; }
 }
 
@@ -8326,7 +8541,9 @@ async function sauvegarderResaAdmin() {
   if (tv) {
     ligne.transport_aller  = tv === 'aller'  || tv === 'les_deux';
     ligne.transport_retour = tv === 'retour' || tv === 'les_deux';
-    ligne.transport_statut = 'confirme';
+    // v3.14 (migration v71) : statut posé par la base — confirmé (facturé),
+    // ou non facturé pour Kopstal / Bridel ; modifiable dans le détail
+    ligne.transport_statut = window._resaClientOffert ? 'offert' : 'confirme';
   }
   if (calc.nb != null) { ligne.montant_ttc = calc.total; ligne.nb_seances = calc.nb; }
   // v2.78 : « Tous les chiens » = une ligne par chien (comme l'espace client).
@@ -8715,7 +8932,8 @@ async function openStatDetail(type) {
       if (!fp.length) { content.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-faint);">Aucune facture émise pour ce mois</div>'; return; }
       fp.sort(function(a, b) { return (+b.total_ttc || 0) - (+a.total_ttc || 0); });
       var totP = fp.reduce(function(s, f) { return s + (+f.total_ttc || 0); }, 0);
-      content.innerHTML = '<div class="stat-detail-total"><span>' + fp.length + ' facture' + (fp.length > 1 ? 's' : '') + '</span><strong style="color:var(--green);">' + eur2(totP) + '</strong></div>'
+      var nbFp = fp.filter(function(f) { return f.statut !== 'avoir'; }).length;   // v3.12 : gestes à part
+      content.innerHTML = '<div class="stat-detail-total"><span>' + nbFp + ' facture' + (nbFp > 1 ? 's' : '') + (fp.length > nbFp ? ' · ' + (fp.length - nbFp) + ' geste' + (fp.length - nbFp > 1 ? 's' : '') : '') + '</span><strong style="color:var(--green);">' + eur2(totP) + '</strong></div>'
         + '<table style="width:100%;border-collapse:collapse;font-size:13px;">' + fp.map(function(f) {
             var cl = f.clients ? f.clients.prenom + ' ' + f.clients.nom : '—';
             var payee = f.statut === 'payee';
@@ -8723,7 +8941,7 @@ async function openStatDetail(type) {
               + '<td style="padding:8px;color:var(--accent);font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;">' + (f.numero || '—') + '</td>'
               + '<td style="padding:8px;color:var(--text);">' + cl + '</td>'
               + '<td style="padding:8px;color:var(--text);font-weight:700;text-align:right;">' + eur2(f.total_ttc) + '</td>'
-              + '<td style="padding:8px;text-align:right;font-size:11px;color:' + (payee ? 'var(--green)' : 'var(--amber,#f0b429)') + ';">' + (payee ? 'Payée' : 'À payer') + '</td></tr>';
+              + '<td style="padding:8px;text-align:right;font-size:11px;color:' + (payee || f.statut === 'avoir' ? 'var(--green)' : 'var(--amber,#f0b429)') + ';">' + (f.statut === 'avoir' ? 'Geste commercial' : payee ? 'Payée' : 'À payer') + '</td></tr>';
           }).join('') + '</table>';
     } else if (type === 'estimation') {
       if (!_estimationCarte) await chargerCartesFacturation();
@@ -8942,6 +9160,7 @@ document.addEventListener('click', function(e) {
           <label class="form-label">Statut du transport</label>
           <select class="form-control" id="detail-transport-statut" style="width:100%;">
             <option value="confirme">Confirmé (facturé)</option>
+            <option value="offert">Confirmé (non facturé)</option>
             <option value="a_confirmer">À confirmer</option>
             <option value="refuse">Refusé</option>
           </select>

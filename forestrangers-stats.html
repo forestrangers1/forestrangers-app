@@ -419,7 +419,7 @@ async function chargerDonnees(debut, fin) {
     toutLire(function() { return db.from('reservations').select('*').lte('date_debut', fin).order('date_debut'); }),
     toutLire(function() { return db.from('factures').select('id, client_id, numero, periode, total_ttc, montant_paye, statut, date_emission, date_paiement, mensuelle, notes, lignes').order('periode'); }),
     lireOuVide(function() { return db.from('v_factures_suivi').select('id, client_id, solde, jours_retard'); }),
-    lireOuVide(function() { return db.from('paiements').select('id, client_id, date_virement, montant, annule_le').gte('date_virement', debut); }),
+    lireOuVide(function() { return db.from('paiements').select('*').gte('date_virement', debut); }),   // v3.12 : * (note_credit_id si v70)
     lireOuVide(function() { return db.from('staff').select('id, prenom, nom, actif').order('prenom'); }),
     lireOuVide(function() { return db.from('camionnettes').select('*').order('nom'); }),
     lireOuVide(function() { return db.from('kilometrage').select('*').gte('date', debut); }),
@@ -437,7 +437,7 @@ async function chargerDonnees(debut, fin) {
   var ann = [], ids = resas.map(function(r) { return r.id; });
   for (var i = 0; i < ids.length; i += 150) {
     try {
-      var a = await db.from('annulations_occurrences').select('reservation_id, date_occurrence, annule_par, annulation_tardive, facture_pourcentage')
+      var a = await db.from('annulations_occurrences').select('*')   // v3.11 : created_at (préavis), pct_initial
         .in('reservation_id', ids.slice(i, i + 150)).gte('date_occurrence', debut).lte('date_occurrence', fin);
       if (!a.error && a.data) ann = ann.concat(a.data);
     } catch (e) {}
@@ -446,9 +446,10 @@ async function chargerDonnees(debut, fin) {
     chiens: res[1].filter(function(c) { return okC[c.client_id]; }),
     resas: resas, annulations: ann,
     factures: res[3].filter(function(f) { return okC[f.client_id]; }),
-    suivi: {}, paiements: res[5].filter(function(p) { return okC[p.client_id] && !p.annule_le; }),
+    suivi: {}, paiements: res[5].filter(function(p) { return okC[p.client_id] && !p.annule_le && !p.note_credit_id; }),   // v3.12 : geste commercial ≠ virement
     staff: res[6], camionnettes: res[7], km: res[8], attributions: res[9] };
   res[4].forEach(function(s) { D.suivi[s.id] = s; });
+  D.facParId = {}; res[3].forEach(function(f) { D.facParId[f.id] = f; });   // v3.12 : gestes → facture d'origine
   // v2.89 : factures d'anciens clients sans fiche (migration v65). Elles
   // comptent dans le facturé, le graphique et le top clients, sous le nom
   // de la facture ; jamais dans les listes de clients ni le planning.
@@ -497,7 +498,7 @@ function calc(debut, fin, opt) {
   opt = opt || { service: filters.service, ranger: filters.ranger };
   var cle = debut + '|' + fin + '|' + (opt.service || '') + '|' + (opt.ranger || '');
   if (ST.cache[cle]) return ST.cache[cle];
-  var out = { debut: debut, fin: fin, seances: [], lignes: [], total: 0, parClient: {} };
+  var out = { debut: debut, fin: fin, opt: opt, seances: [], lignes: [], total: 0, parClient: {} };
   ST.clients.forEach(function(c) {
     var rs = (ST.resasParClient[c.id] || []).filter(function(r) {
       if (!resaPasse(r, opt)) return false;
@@ -535,11 +536,77 @@ function agreger(C) {
     if (l.type === 'supplement') { a.hzTrajets += l.qte; a.hzMontant += l.total; }
     if (l.type === 'transport') { a.trTrajets += l.qte; a.trMontant += l.total; }
   });
+  ajouterManuels(a, C);   // v3.12 : lignes « ajouté manuellement » des factures
   a.realise = Math.max(0, a.valeur - a.aVenir);   // suppléments et transports comptés avec le réalisé
   a.nbClients = Object.keys(a.clientsActifs).length;
   a.nbChiens = Object.keys(a.chiensServis).length;
   a.totalSorties = a.sorties.walking + a.sorties.daycare + a.sorties.boarding;
   return a;
+}
+
+// ══════════════════════════════════════════════════════════════
+//  v3.12 — LIGNES SAISIES À LA MAIN DANS LES FACTURES (Gabriel, 02/11/2026)
+//  Une prestation facturée par « + Ajouter une ligne » n'est pas au planning
+//  (ex. : cliente hospitalisée, 21 promenades facturées à la main pour
+//  octobre). Elle compte désormais dans le mois de la PÉRIODE de sa facture :
+//  sorties, chiens, valeur des prestations, client actif. Une seule source
+//  par prestation : le planning pour ce qui y figure, la facture pour ce qui
+//  a été ajouté à la main. Filtre « Employé » : la ligne ne dit pas qui a
+//  fait la sortie → non comptée. Mois entiers seulement (période libre).
+// ══════════════════════════════════════════════════════════════
+function ligneManuelle(l) {
+  if (!l || l.type === 'geste' || l.type === 'note_credit' || l.type === 'regularisation' || l.type === 'annulation') return false;
+  return l.manuel === true || /ajout[ée] manuellement/i.test(l.sousLabel || '');
+}
+function idsChiensLigne(l, clientId) {
+  var chiens = ST.chiensParClient[clientId] || [], p = String(l.label || '').split(' · '), ids = [];
+  if (p.length > 1) p[1].split(' + ').forEach(function(nom) {
+    var c = chiens.find(function(x) { return String(x.nom || '').trim().toLowerCase() === nom.trim().toLowerCase(); });
+    if (c) ids.push(c.id);
+  });
+  return ids;
+}
+function manuelsMois(per, opt) {
+  opt = opt || { service: filters.service, ranger: filters.ranger };
+  if (opt.ranger) return null;
+  var k = '__man|' + per + '|' + (opt.service || '');
+  if (k in ST.cache) return ST.cache[k];
+  var a = { sorties: { walking: 0, daycare: 0, boarding: 0 }, chiens: { walking: 0, daycare: 0, boarding: 0 }, valSvc: { walking: 0, daycare: 0, boarding: 0 },
+            valeur: 0, clients: {}, chiensIds: {}, n: 0 }, vu = false;
+  ST.factures.filter(factureValide).forEach(function(f) {
+    if (f.ancien || f.statut === 'avoir') return;
+    (Array.isArray(f.lignes) ? f.lignes : []).forEach(function(l) {
+      if (!ligneManuelle(l)) return;
+      var part;
+      if (Array.isArray(l.mois) && l.mois.length) { if (l.mois.indexOf(per) === -1) return; part = 1 / l.mois.length; }
+      else { if (f.periode !== per) return; part = 1; }
+      var sv = serviceLigne(l);
+      if (opt.service && sv !== opt.service) return;
+      a.valeur += (+l.total || 0) * part; a.n++; vu = true;
+      if (a.sorties[sv] == null) return;   // frais de déplacement : valeur seulement
+      var q = (+l.qte || 0) * part, nc = chiensLigne(l);
+      a.sorties[sv] += q; a.chiens[sv] += q * nc; a.valSvc[sv] += (+l.total || 0) * part;
+      a.clients[f.client_id] = true;
+      var ids = idsChiensLigne(l, f.client_id);
+      if (ids.length) ids.forEach(function(id) { a.chiensIds[id] = true; });
+      else for (var i = 1; i <= nc; i++) a.chiensIds['man-' + f.client_id + '-' + i] = true;
+    });
+  });
+  return (ST.cache[k] = vu ? a : null);
+}
+function ajouterManuels(a, C) {
+  a.valSvcMan = { walking: 0, daycare: 0, boarding: 0 }; a.manValeur = 0; a.manLignes = 0;
+  if (!C || !C.debut || !C.fin) return;
+  moisEntre(C.debut, C.fin).forEach(function(per) {
+    var bm = FR_FACT.periodeMois(per);
+    if (bm.debut < C.debut || bm.fin > C.fin) return;
+    var m = manuelsMois(per, C.opt);
+    if (!m) return;
+    ['walking', 'daycare', 'boarding'].forEach(function(sv) { a.sorties[sv] += m.sorties[sv]; a.chiens[sv] += m.chiens[sv]; a.valSvcMan[sv] += m.valSvc[sv]; });
+    a.valeur += m.valeur; a.manValeur += m.valeur; a.manLignes += m.n;
+    Object.keys(m.clients).forEach(function(id) { a.clientsActifs[id] = true; });
+    Object.keys(m.chiensIds).forEach(function(id) { a.chiensServis[id] = true; });
+  });
 }
 
 
@@ -566,7 +633,7 @@ function factMois(per, opt) {
       if (Array.isArray(l.mois) && l.mois.length) { if (l.mois.indexOf(per) === -1) return; part = 1 / l.mois.length; }
       else { if (f.periode !== per) return; part = 1; }
       var sv = serviceLigne(l);
-      if (l.type === 'regularisation') return;
+      if (l.type === 'regularisation' || l.type === 'geste') return;   // v3.12 : un geste ne retire pas la prestation faite
       if (!opt.service || sv === opt.service) a.valeur += (+l.total || 0) * part;
       if (sv === 'frais_deplacement') { if (!opt.service) { a.hzTrajets += (+l.qte || 0) * part; a.hzMontant += (+l.total || 0) * part;
         var hc = (a.hzClients[f.client_id] = a.hzClients[f.client_id] || { n: 0, v: 0 }); hc.n += (+l.qte || 0) * part; hc.v += (+l.total || 0) * part; } return; }
@@ -602,7 +669,8 @@ function completer(A, debut, fin, opt) {
     A.valSvcFact = A.valSvcFact || { walking: 0, daycare: 0, boarding: 0 };
     var pv = { walking: 0, daycare: 0, boarding: 0 };
     cm.seances.forEach(function(x) { if (x.presents.length && pv[x.service] != null) pv[x.service] += (+x.montant || 0); });
-    ['walking', 'daycare', 'boarding'].forEach(function(sv) { A.valSvcFact[sv] += f.valSvc[sv] - pv[sv]; });
+    // v3.12 : pm compte déjà les lignes manuelles (A.valSvcMan) — retirées ici, la facture les contient
+    ['walking', 'daycare', 'boarding'].forEach(function(sv) { A.valSvcFact[sv] += f.valSvc[sv] - pv[sv] - ((pm.valSvcMan || {})[sv] || 0); });
     ['walking', 'daycare', 'boarding'].forEach(function(sv) {
       A.sorties[sv] += f.sorties[sv] - pm.sorties[sv];
       A.chiens[sv] += f.chiens[sv] - pm.chiens[sv];
@@ -637,7 +705,20 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function anMoins1(iso) { return (+String(iso).slice(0, 4) - 1) + String(iso).slice(4); }
 
 // ── FACTURES ──
-function factureValide(f) { return f.statut !== 'annulee' && f.statut !== 'avoir' && f.statut !== 'brouillon'; }
+function factureValide(f) {
+  if (f.statut === 'avoir') return gesteValide(f);   // v3.12 : un geste commercial réduit le facturé
+  return f.statut !== 'annulee' && f.statut !== 'brouillon';
+}
+// v3.12 : note de crédit partielle (geste commercial, lignes « geste ») dont la
+// facture d'origine est toujours valable. Une NC complète reste hors des chiffres
+// (sa facture annulée l'est aussi) ; une facture annulée après un geste emporte le geste.
+function gesteValide(f) {
+  var L = Array.isArray(f.lignes) ? f.lignes : [], g = null;
+  for (var i = 0; i < L.length; i++) if (L[i] && L[i].type === 'geste') { g = L[i]; break; }
+  if (!g) return false;
+  var o = ST && ST.facParId ? ST.facParId[g.geste_de] : null;
+  return !!o && o.statut !== 'annulee' && o.statut !== 'brouillon' && o.statut !== 'avoir';
+}
 function soldeF(f) {
   var s = ST.suivi[f.id];
   if (s && s.solde != null) return +s.solde || 0;
@@ -652,6 +733,7 @@ function facturesPeriode(debut, fin) {
     return true;
   });
 }
+function nbFact(F) { return F.filter(function(f) { return f.statut !== 'avoir'; }).length; }
 function somme(l, k) { return l.reduce(function(s, x) { return s + (+(typeof k === 'function' ? k(x) : x[k]) || 0); }, 0); }
 function encaisse(debut, fin) { return somme(ST.paiements.filter(function(p) { var d = String(p.date_virement).slice(0, 10); return d >= debut && d <= fin; }), 'montant'); }
 
@@ -789,7 +871,8 @@ function sectionFinance(b, A, AP, EV, ic) {
   var h = '<div class="section-title">Finances — ' + esc(b.label) + '</div><div class="grid grid-4">';
   var moisP = moisEntre(b.debut, b.fin);
   var enCours = moisP.indexOf(perDe(new Date().getFullYear(), new Date().getMonth())) !== -1;
-  var subFac = F.length ? F.length + ' facture' + (F.length > 1 ? 's' : '') + (moisP.length > 1 ? ' · ' + moisP.length + ' mois' : '')
+  var nbF = nbFact(F), nbG = F.length - nbF;   // v3.12 : gestes commerciaux comptés à part
+  var subFac = F.length ? nbF + ' facture' + (nbF > 1 ? 's' : '') + (nbG ? ' · ' + nbG + ' geste' + (nbG > 1 ? 's' : '') + ' commercial' + (nbG > 1 ? 'aux' : '') : '') + (moisP.length > 1 ? ' · ' + moisP.length + ' mois' : '')
     : (enCours ? 'Le mois en cours est facturé le 1er du mois suivant' : 'Aucune facture');
   var horsFiltre = (filters.service || filters.ranger) ? ' · tous services et employés' : '';
   // v2.90 : « Ce mois » n'est facturé que le 1er du mois suivant → la case
@@ -800,7 +883,7 @@ function sectionFinance(b, A, AP, EV, ic) {
     var bp = FR_FACT.periodeMois(pp), bp2 = FR_FACT.periodeMois(pp2);
     var Fx = facturesPeriode(bp.debut, bp.fin), Fx2 = facturesPeriode(bp2.debut, bp2.fin);
     facLabel = 'Facturé — ' + moisNom(pp); facV = somme(Fx, 'total_ttc'); facPV = somme(Fx2, 'total_ttc'); facLabelPrev = moisNom(pp2);
-    facSub = Fx.length + ' facture' + (Fx.length > 1 ? 's' : '') + ' · ' + moisNom(perDe(n0.getFullYear(), n0.getMonth())) + ' sera facturé le 1er ' + moisNom(perDe(n0.getFullYear(), n0.getMonth() + 1));
+    facSub = nbFact(Fx) + ' facture' + (nbFact(Fx) > 1 ? 's' : '') + ' · ' + moisNom(perDe(n0.getFullYear(), n0.getMonth())) + ' sera facturé le 1er ' + moisNom(perDe(n0.getFullYear(), n0.getMonth() + 1));
   }
   // v3.08 : même période un an plus tôt (factures d'avant l'app), sauf « Cette année » (déjà comparée à l'an passé)
   var n1 = '', n1Fac = '';
@@ -815,7 +898,7 @@ function sectionFinance(b, A, AP, EV, ic) {
     var facN1 = somme(facturesPeriode(bF.debut, bF.fin), 'total_ttc');
     if (facN1) n1Fac = delta(facV, facN1, perFac ? MOIS_C[+perFac.slice(5) - 1] + ' ' + perFac.slice(0, 4) : lab1);
   }
-  h += kpi('accent', 'Valeur des prestations', eur(A.valeur), eur(A.realise) + ' réalisés · ' + eur(A.aVenir) + ' à venir' + (A.moisFactures && A.moisFactures.length ? ' · mois sans planning lus dans les factures' : ''), delta(A.valeur, AP.valeur, b.labelPrev) + n1);
+  h += kpi('accent', 'Valeur des prestations', eur(A.valeur), eur(A.realise) + ' réalisés · ' + eur(A.aVenir) + ' à venir' + (A.manValeur && !(A.moisFactures && A.moisFactures.length) ? ' · dont ' + eur(A.manValeur) + ' facturés à la main' : '') + (A.moisFactures && A.moisFactures.length ? ' · mois sans planning lus dans les factures' : ''), delta(A.valeur, AP.valeur, b.labelPrev) + n1);
   h += kpi('green', facLabel, eur(facV), facSub + horsFiltre, delta(facV, facPV, facLabelPrev) + n1Fac);
   h += kpi('blue', 'Encaissé', eur(enc), 'Virements reçus sur la période' + horsFiltre, delta(enc, encP, b.labelPrev));
   h += kpi('red', 'Reste à encaisser', eur(du), ouvertes.length + ' facture' + (ouvertes.length > 1 ? 's' : '') + ' ouverte' + (ouvertes.length > 1 ? 's' : '') + ' (toutes périodes)');
@@ -924,7 +1007,7 @@ function chiensFactures(per) {
       else { if (f.periode !== per) return; part = 1; }
       var sv = serviceLigne(l);
       if (r[sv] == null) return;
-      if (l.type === 'annulation' || l.type === 'regularisation' || /annulation/i.test(l.label || '')) return;
+      if (l.type === 'annulation' || l.type === 'regularisation' || l.type === 'geste' || /annulation/i.test(l.label || '')) return;
       r[sv] += (+l.qte || 0) * chiensLigne(l) * part;   // séances × chiens
       vu = true;
     });
@@ -940,7 +1023,7 @@ function sectionVueRapide() {
   var f2 = somme(F2, 'total_ttc'), f1 = somme(F1, 'total_ttc');
   var C0 = valeurMois(p0), A0 = agreger(C0), C1 = valeurMois(p1);
   var t1 = testeursMois(pM1);
-  var nf = function(F, per) { return F.length + ' facture' + (F.length > 1 ? 's' : '') + ' · émises le 1er ' + moisNom(perSuivant(per)); };
+  var nf = function(F, per) { return nbFact(F) + ' facture' + (nbFact(F) > 1 ? 's' : '') + ' · émises le 1er ' + moisNom(perSuivant(per)); };
   // v2.92 : 4 cases (la case M-2 est retirée ; M-1 garde son écart vs M-2)
   var h = '<div class="section-title">Chiffre facturé — vue rapide</div><div class="grid grid-4">';
   h += kpi('green', esc(moisLong(pM1)) + ' · facturé', eur(f1), nf(F1, pM1), delta(f1, f2, moisNom(pM2)));
@@ -1122,13 +1205,14 @@ function sectionServices(b, C, A, AP, EV, ic) {
   var valSvc = { walking: 0, daycare: 0, boarding: 0 };
   C.seances.forEach(function(s) { if (s.presents.length) valSvc[s.service] += (+s.montant || 0); });
   if (A.valSvcFact) Object.keys(valSvc).forEach(function(k) { valSvc[k] += A.valSvcFact[k] || 0; });   // v3.08 : mois lus dans les factures
+  if (A.valSvcMan) Object.keys(valSvc).forEach(function(k) { valSvc[k] += A.valSvcMan[k] || 0; });     // v3.12 : lignes ajoutées à la main
   h += kpi('accent', 'Dog Walking', fmt(A.sorties.walking), fmt(A.chiens.walking) + ' chiens promenés · ' + eur(valSvc.walking), delta(A.sorties.walking, AP.sorties.walking, b.labelPrev));
   h += kpi('green', 'Day Care', fmt(A.sorties.daycare), 'journées · ' + fmt(A.chiens.daycare) + ' chiens · ' + eur(valSvc.daycare), delta(A.sorties.daycare, AP.sorties.daycare, b.labelPrev));
   h += kpi('blue', 'Boarding', fmt(A.chiens.boarding), 'nuits · ' + eur(valSvc.boarding), delta(A.chiens.boarding, AP.chiens.boarding, b.labelPrev));
   h += kpi('amber', 'Annulations', fmt(A.annul), A.annulTard + ' tardive' + (A.annulTard > 1 ? 's' : '') + ' facturée' + (A.annulTard > 1 ? 's' : '') + ' · ' + eur(A.annulMontant), delta(A.annul, AP.annul, b.labelPrev));
   h += '</div><div class="grid grid-4" style="margin-top:10px;">';
   h += kpi('red', 'Hors zone', fmt(A.hzTrajets), 'trajets facturés · ' + eur(A.hzMontant), delta(A.hzTrajets, AP.hzTrajets, b.labelPrev));
-  h += kpi('green', 'Transport Day Care', fmt(A.trTrajets), 'trajets · ' + eur(A.trMontant), delta(A.trTrajets, AP.trTrajets, b.labelPrev));
+  h += kpi('green', 'Transports', fmt(A.trTrajets), 'trajets facturés (Day Care, pension) · ' + eur(A.trMontant), delta(A.trTrajets, AP.trTrajets, b.labelPrev));
   var moyW = A.sorties.walking ? (A.chiens.walking / A.sorties.walking) : 0;
   h += kpi('accent', 'Chiens par promenade', moyW ? moyW.toFixed(1).replace('.', ',') : '—', 'Moyenne par sortie Dog Walking');
   // Ponctuel / récurrent (séances présentes)
@@ -1142,7 +1226,7 @@ function sectionServices(b, C, A, AP, EV, ic) {
   h += kpi('blue', 'Récurrent', tot ? Math.round(rec / tot * 100) + ' %' : '—', fmt(rec) + ' récurrentes · ' + fmt(pon) + ' ponctuelles');
   h += '</div>';
 
-  h += '<div style="margin-top:10px;">' + carte('Évolution des séances par service', '<div class="chart-box"><canvas id="ch-svc"></canvas></div><div class="card-note">Dog Walking : sorties · Day Care : journées · Boarding : nuits. Mois grisés : prévision d\'après les réservations connues. Comparaison avec l\'année précédente : Saisonnalité, plus bas.</div>') + '</div>';
+  h += '<div style="margin-top:10px;">' + carte('Évolution des séances par service', '<div class="chart-box"><canvas id="ch-svc"></canvas></div><div class="card-note">Dog Walking : sorties · Day Care : journées · Boarding : nuits. Chaque mois : à gauche l\'année passée (plus sombre, d\'après les factures), à droite l\'année en cours ; mois à venir en contour, d\'après les réservations connues.</div>') + '</div>';
 
   // Créneaux + hors zone par client
   var cr = { matin: 0, midi: 0, apmidi: 0 };
@@ -1241,7 +1325,72 @@ function sectionClients(b, A, AP, EV, ic) {
   h += '<div class="grid grid-21" style="margin-top:10px;">'
     + carte('Clients servis par mois', '<div class="chart-box small"><canvas id="ch-cli"></canvas></div>')
     + carte('Sans séance sur la période', perdusH) + '</div>';
+  h += carteAnnulations();
   return h;
+}
+
+// ── ANNULATIONS PAR CLIENT (v3.11, Gabriel 26-27/10/2026) ──
+// Ce qui coûte : l'annulation GRATUITE faite à temps, peu avant la séance
+// (place bloquée puis libérée trop tard pour la redonner). Compte dans le taux :
+// annulée par le client (lui-même, ou par Gabriel avec « Qui annule ? Le client »),
+// 0 % facturé, pas tardive, faite moins de 7 jours avant la séance.
+// Ne comptent pas : tardives facturées ; tardives passées à 0 % par Gabriel
+// (sa décision) ; « Moi (Gabriel) » = du fait de Forest Rangers ; chaleurs ;
+// annulations posées 7 jours ou plus à l'avance. Trois mois glissants, hors filtres.
+var ANN_PREAVIS_J = 7, ANN_MIN_SEANCES = 8;
+function carteAnnulations() {
+  var auj = new Date(), j0 = iso(auj);
+  function moinsJ(n) { var d = new Date(auj); d.setDate(d.getDate() - n); return iso(d); }
+  var d90 = moinsJ(91), d30 = moinsJ(30), d60 = moinsJ(60);
+  var C = calc(d90, j0, {});
+  var P = {};   // par client
+  function pc(id) { return P[id] = P[id] || { c: ST.clientParId[id], res: 0, gratuites: 0, court: 0, tardives: 0, sem1: {}, sem2: {} }; }
+  // Séances réservées (par chien) = séances faites + séances annulées « à la demande du client ».
+  // Une série entière arrêtée ne compte pas (le client est parti ou a changé de formule).
+  function semaine(p, d, k) { if (d > d30) p.sem2[k] = 1; else if (d > d60) p.sem1[k] = 1; }
+  C.seances.forEach(function(x) {
+    if (!x.client || !x.presents.length) return;
+    var p = pc(x.client.id); p.res += x.presents.length;
+    semaine(p, x.date, x.date + '|' + x.service + '|' + (x.creneau || ''));
+  });
+  ST.resas.forEach(function(r) {
+    if (!ST.clientParId[r.client_id]) return;
+    (ST.annParResa[r.id] || []).forEach(function(a) {
+      var d = String(a.date_occurrence).slice(0, 10);
+      if (d < d90 || d > j0) return;
+      if (a.annule_par !== 'client') return;
+      var poids = r.chien_id ? 1 : Math.max(1, (ST.chiensParClient[r.client_id] || []).filter(function(c) { return c.actif !== false; }).length);
+      var p = pc(r.client_id); p.res += poids;
+      semaine(p, d, d + '|' + r.service + '|' + (r.creneau || ''));
+      if ((+a.facture_pourcentage || 0) > 0) { p.tardives += poids; return; }
+      if (a.annulation_tardive || (+a.pct_initial || 0) > 0) return;   // tardive passée à 0 % : décision de Gabriel
+      p.gratuites += poids;
+      if (!a.created_at) return;
+      var jours = (parseISO(d) - parseISO(String(a.created_at).slice(0, 10))) / 864e5;
+      if (jours < ANN_PREAVIS_J) p.court += poids;
+    });
+  });
+  var L = Object.keys(P).map(function(id) { return P[id]; }).filter(function(p) { return p.c && p.res >= ANN_MIN_SEANCES; });
+  if (!L.length) return '';
+  L.forEach(function(p) { p.taux = Math.round(Math.min(p.court, p.res) / p.res * 100); });
+  L.sort(function(x, y) { return y.taux - x.taux || y.court - x.court; });
+  var totR = somme(L, 'res'), totC = somme(L, 'court'), moy = totR ? Math.round(totC / totR * 100) : 0;
+  function palier(t) { return t > 30 ? ['b-red', 'à arrêter ?'] : t > 20 ? ['b-accent', 'à lui parler'] : t > 10 ? ['b-amber', 'à surveiller'] : ['b-green', 'normal']; }
+  function parSem(o) { var v = Object.keys(o).length / (30 / 7); return Math.round(v * 2) / 2; }
+  function fsem(v) { return String(v).replace('.', ','); }
+  var rows = L.map(function(p) {
+    var pl = palier(p.taux), a = parSem(p.sem1), b = parSem(p.sem2);
+    return '<tr><td class="main" style="white-space:nowrap;">' + esc(p.c.prenom + ' ' + (p.c.nom || '')) + '</td>'
+      + '<td style="white-space:nowrap;"><span class="badge ' + pl[0] + '">' + p.taux + ' %</span> <span style="color:var(--text-faint);font-size:12px;">' + pl[1] + '</span></td>'
+      + '<td class="num">' + p.res + '</td>'
+      + '<td class="num" style="white-space:nowrap;">' + (Math.abs(a - b) >= 0.5 ? fsem(a) + ' → ' + fsem(b) : fsem(b)) + '</td>'
+      + '<td class="num">' + p.gratuites + ' <span style="color:var(--text-faint);font-size:11px;">dont ' + p.court + ' à moins de ' + ANN_PREAVIS_J + ' j</span></td>'
+      + '<td class="num">' + p.tardives + '</td></tr>';
+  }).join('');
+  return '<div style="margin-top:10px;">' + carte('Annulations par client — 3 derniers mois',
+    '<div style="overflow-x:auto;"><table class="tbl"><thead><tr><th>Client</th><th>Taux</th><th class="num">Séances réservées</th><th class="num">Par semaine</th><th class="num">Annulées à temps (gratuites)</th><th class="num">Tardives facturées</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + '<div class="card-note">Taux : annulations gratuites faites moins de ' + ANN_PREAVIS_J + ' jours avant la séance, sur les séances réservées (par chien), du ' + d90.split('-').reverse().join('/') + ' à aujourd\'hui. Peu importe qui l\'a saisie : comptent celles « à la demande du client ». Ne comptent pas : les tardives facturées, les tardives passées à 0 % par vous, les annulations « Moi (Gabriel) » (du fait de Forest Rangers), les chaleurs, celles posées ' + ANN_PREAVIS_J + ' jours ou plus à l\'avance. Clients avec au moins ' + ANN_MIN_SEANCES + ' séances. « Par semaine » : séances réservées par semaine, le mois d\'avant → le dernier mois (flèche si la réservation a changé). Paliers : jusqu\'à 10 % normal · 10–20 % à surveiller · 20–30 % à lui parler · plus de 30 % à arrêter ?</div>',
+    '<span class="badge b-muted chiffre">moyenne ' + moy + ' %</span>') + '</div>';
 }
 
 // ── SECTION ÉQUIPE ──
@@ -1357,12 +1506,31 @@ function dessiner(b, C, A, EV, ic) {
   // Services (empilé, mois futurs plus clairs)
   var ds = [['walking', 'Dog Walking', gr, 'sorties'], ['daycare', 'Day Care', acc, 'sorties'],   /* v2.83 : vert Dog Walking, orange Day Care, bleu Boarding */
              ['boarding', 'Boarding (nuits)', bl, 'chiens']].filter(function(s) { return !filters.service || filters.service === s[0]; });
-  var dsSvc = ds.map(function(s) {
-    return { type: 'bar', stack: 'an', label: s[1], data: EV.map(function(e) { return Math.round(e.a[s[3]][s[0]]); }), backgroundColor: EV.map(function(e, i) { return futur(i) ? rgba(s[2], 0.35) : s[2]; }), borderRadius: 3, maxBarThickness: 26 };
+  // v3.10 (Gabriel, 25/10/2026, maquette 2) : janvier → décembre ; chaque mois, l'année passée
+  // à gauche (plus sombre, d'après les factures) et l'année en cours à droite ; mois à venir en contour.
+  var anC = new Date().getFullYear(), curP = perDe(anC, new Date().getMonth());
+  var MS = []; for (var mi = 1; mi <= 12; mi++) MS.push((mi < 10 ? '0' : '') + mi);
+  function valSv(p, s) { return Math.round(aMois(p)[s[3]][s[0]]); }
+  var dsSvc = [];
+  ds.forEach(function(s) {
+    dsSvc.push({ type: 'bar', stack: 'prev', label: s[1] + ' ' + (anC - 1), data: MS.map(function(m) { return valSv((anC - 1) + '-' + m, s); }),
+      backgroundColor: rgba(s[2], 0.38), borderRadius: 3, maxBarThickness: 22 });
   });
-  // v3.09 : plus de lignes « un an plus tôt » ici (Gabriel, 25/10/2026) — la comparaison entre années est dans la Saisonnalité
+  ds.forEach(function(s) {
+    dsSvc.push({ type: 'bar', stack: 'cur', label: s[1], data: MS.map(function(m) { return valSv(anC + '-' + m, s); }),
+      backgroundColor: MS.map(function(m) { return (anC + '-' + m) > curP ? rgba(s[2], 0.15) : s[2]; }),
+      borderColor: MS.map(function(m) { return (anC + '-' + m) > curP ? s[2] : 'rgba(0,0,0,0)'; }), borderWidth: 1, borderRadius: 3, maxBarThickness: 22 });
+  });
   var oSvc = optsBase(true); oSvc.scales.y.stacked = true;
-  nouveauGraph('ch-svc', { data: { labels: labels, datasets: dsSvc }, options: oSvc });
+  oSvc.plugins = oSvc.plugins || {}; oSvc.plugins.legend = oSvc.plugins.legend || {};
+  oSvc.plugins.legend.labels = Object.assign({}, oSvc.plugins.legend.labels, { filter: function(it, d) { return d.datasets[it.datasetIndex].stack === 'cur'; } });
+  var anLbl = { id: 'anLbl', afterDatasetsDraw: function(ch) {   // « 25 » / « 26 » au-dessus de chaque barre
+    var c = ch.ctx, top = {};
+    ch.getSortedVisibleDatasetMetas().forEach(function(m) { m.data.forEach(function(el, i) { var k = m.stack + '|' + i; if (!top[k] || el.y < top[k].y) top[k] = { x: el.x, y: el.y }; }); });
+    c.save(); c.font = '600 10px sans-serif'; c.textAlign = 'center'; c.fillStyle = couleur('--text-faint', '#8a8f80');
+    Object.keys(top).forEach(function(k) { c.fillText(String(k.split('|')[0] === 'prev' ? anC - 1 : anC).slice(2), top[k].x, top[k].y - 4); });
+    c.restore(); } };
+  nouveauGraph('ch-svc', { data: { labels: MOIS_C, datasets: dsSvc }, options: oSvc, plugins: [anLbl] });
 
   // Saisonnalité : chiens par jour ouvré. v2.90 : un mois passé sans planning
   // est complété par le détail de ses factures (pointillés, losange).

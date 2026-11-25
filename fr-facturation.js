@@ -170,6 +170,9 @@
       .filter(function (x) { return x in JOURS; }).map(function (x) { return JOURS[x]; });
   }
 
+  // v3.15 : trace d'une promenade remplacée (annule_par remplace_pension / remplace_daycare)
+  function estRemplacement(a) { return !!(a && /^remplace_/.test(String(a.annule_par || ''))); }
+
   function datesExclues(r) {
     var e = r.dates_exclues || '';
     if (Array.isArray(e)) return e.map(jour);
@@ -280,6 +283,7 @@
     // ── 1. Chaque (service, date, créneau) : chiens prévus, présents, annulés ──
     var sorties = {};
     var transports = {};   // date -> { aller, retour } : trajets Day Care (un trajet par sens et par jour)
+    var transportsPension = {};   // v3.14 : date -> { aller, retour } : récupération à l'arrivée, dépose au départ
     function sortie(service, date, creneau) {
       var k = service + '|' + date + '|' + (service === 'boarding' ? '' : (creneau || ''));
       if (!sorties[k]) sorties[k] = { service: service, date: date, creneau: service === 'boarding' ? null : (creneau || null),
@@ -295,6 +299,15 @@
       if (!r || !r.service || !r.date_debut) return;
       var ids = r.chien_id ? [r.chien_id] : chiens.map(function (c) { return c.id; });
       if (!ids.length) return;
+      // v3.14 (migration v71) : transport pension facturé seulement s'il est
+      // « confirme » (= confirmé, facturé) ; « offert » = confirmé, non facturé.
+      // 1 trajet par sens et par séjour : récupération le jour d'arrivée,
+      // dépose le jour du départ, comptés dans le mois où ils ont lieu.
+      if (r.service === 'boarding' && r.statut !== 'annule' && r.transport_statut === 'confirme') {
+        var dArr = jour(r.date_debut), dDep = jour(r.date_fin || r.date_debut);
+        if (r.transport_aller && dArr >= jour(debut) && dArr <= jour(fin)) (transportsPension[dArr] = transportsPension[dArr] || {}).aller = true;
+        if (r.transport_retour && dDep >= jour(debut) && dDep <= jour(fin)) (transportsPension[dDep] = transportsPension[dDep] || {}).retour = true;
+      }
       var dates = datesPrevues(r, debut, fin);
       if (!dates.length) return;
 
@@ -319,6 +332,9 @@
       var trAller = r.service === 'daycare' && !!r.transport_aller && r.transport_statut === 'confirme';
       var trRetour = r.service === 'daycare' && !!r.transport_retour && r.transport_statut === 'confirme';
       dates.forEach(function (d) {
+        // v3.15 (migration v72) : promenade remplacée par la pension ou le Day Care —
+        // ni séance, ni annulation (pas facturée, pas comptée dans les annulations)
+        if (exclues.indexOf(d) !== -1 && estRemplacement(annul[r.id + '|' + d])) return;
         var s = sortie(r.service, d, r.creneau);
         if (exclues.indexOf(d) === -1 && (trAller || trRetour)) {
           if (!transports[d]) transports[d] = { aller: false, retour: false };
@@ -452,6 +468,21 @@
         type: 'transport', service: 'frais_deplacement', label: 'Transport Day Care',
         sousLabel: nbTrajets + ' trajet' + (nbTrajets > 1 ? 's' : '') + ' (' + nbAller + ' aller' + (nbAller > 1 ? 's' : '') + ', ' + nbRetour + ' retour' + (nbRetour > 1 ? 's' : '') + ') · ' + eur(tTr.transport_daycare_ht) + ' HT par trajet',
         qte: nbTrajets, prixUnit: tTr.transport_daycare_ttc, total: r2(nbTrajets * tTr.transport_daycare_ttc)
+      });
+    }
+
+    // v3.14 : transport pension (même prix par trajet que le Day Care)
+    var nbTP = 0, nbTPA = 0, nbTPR = 0;
+    Object.keys(transportsPension).forEach(function (d) {
+      if (transportsPension[d].aller) { nbTPA++; nbTP++; }
+      if (transportsPension[d].retour) { nbTPR++; nbTP++; }
+    });
+    if (nbTP) {
+      var tTP = tarifsPour(client, fin);
+      lignes.push({
+        type: 'transport', service: 'frais_deplacement', label: 'Transport pension',
+        sousLabel: nbTP + ' trajet' + (nbTP > 1 ? 's' : '') + ' (' + (nbTPA ? nbTPA + ' récupération' + (nbTPA > 1 ? 's' : '') + ' à domicile' : '') + (nbTPA && nbTPR ? ', ' : '') + (nbTPR ? nbTPR + ' dépose' + (nbTPR > 1 ? 's' : '') + ' à domicile' : '') + ') · ' + eur(tTP.transport_daycare_ht) + ' HT par trajet',
+        qte: nbTP, prixUnit: tTP.transport_daycare_ttc, total: r2(nbTP * tTP.transport_daycare_ttc)
       });
     }
 
@@ -947,6 +978,7 @@
     datesPrevues: datesPrevues,
     prevueLe: prevueLe,
     aSeanceLe: aSeanceLe,
+    estRemplacement: estRemplacement,   // v3.15
     seancesDuJour: seancesDuJour,
     unitaires: unitaires,
     calculer: calculer,

@@ -458,6 +458,7 @@ textarea.input-field { resize: none; }
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="fr-dialog.js"></script>
 <script src="fr-icones.js"></script>
+<script src="fr-meteo.js"></script>
 <!-- Repli CDN : si jsDelivr n'a pas repondu, on tente unpkg avant d'abandonner. -->
 <script>if (!window.supabase) { document.write('<scr' + 'ipt src="https://unpkg.com/@supabase/supabase-js@2"><\/scr' + 'ipt>'); }</script>
   <script>
@@ -593,6 +594,12 @@ textarea.input-field { resize: none; }
         <div id="missions-list">
           <div style="text-align:center;padding:32px 16px;color:var(--text-faint);font-size:13px;">Chargement des missions...</div>
         </div>
+
+        <!-- v3.18 : sous les missions (Gabriel) — v3.17 : météo du jour par créneau + 3 jours (fr-meteo.js, migration v74) -->
+        <div id="meteo-ranger" style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-top:14px;color:var(--text);">
+          <div style="font-size:12px;color:var(--text-faint);">Météo…</div>
+        </div>
+
 
       </div>
     </div>
@@ -1817,6 +1824,8 @@ async function envoyerMessageStaff() {
 }
 
 async function loadMissionsJour() {
+  // v3.17 : météo du jour (ne bloque pas le chargement des missions)
+  if (window.FR_METEO) FR_METEO.carte(db, document.getElementById('meteo-ranger'), { compact: true });
   var today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   var joursFr = ['Dimanche','Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'];
   var moisFr  = ['janvier','fevrier','mars','avril','mai','juin','juillet','aout','septembre','octobre','novembre','decembre'];

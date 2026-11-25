@@ -479,6 +479,10 @@ html.light .actions-bar  { background: #f6f7f2; border-top-color: rgba(0,0,0,0.0
         <button class="btn btn-outline" onclick="annulerParNoteCredit()" id="btn-nc" style="display:none;border-color:rgba(224,90,90,0.5);color:var(--red);" title="Annule entièrement cette facture par une note de crédit NC-…">
           <span class="btn-label-long">Annuler (note de crédit)</span>
         </button>
+        <button class="btn btn-outline" onclick="ouvrirGeste()" id="btn-geste" style="display:none;" title="Offre une partie de la facture (ex. 2 promenades) par une note de crédit partielle NC-…-G1 ; la facture reste valable">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z"/></svg>
+          <span class="btn-label-long">Geste commercial</span>
+        </button>
         <button class="btn btn-outline" onclick="supprimerFacture()" id="btn-suppr" style="display:none;border-color:rgba(224,90,90,0.5);color:var(--red);" title="Supprime définitivement cette facture jamais envoyée">
           <span class="btn-label-long">Supprimer</span>
         </button>
@@ -581,7 +585,29 @@ html.light .actions-bar  { background: #f6f7f2; border-top-color: rgba(0,0,0,0.0
                   <option value="daycare">Day Care</option>
                   <option value="boarding">Boarding</option>
                   <option value="deplacement">Frais de déplacement</option>
+                  <option value="libre">Ligne libre (texte et prix)</option>
                 </select>
+              </div>
+              <!-- v3.14 : ligne libre — ex. « Pension urgence » -->
+              <div id="add-line-libre" style="display:none;">
+                <div class="form-group">
+                  <label class="form-label">Libellé</label>
+                  <input type="text" class="form-input" id="add-line-libelle" placeholder="Ex. : Pension urgence">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Prix unitaire (€ TTC)</label>
+                  <input type="number" min="0" step="0.01" class="form-input" id="add-line-prix" placeholder="Ex. : 45">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Compte dans les statistiques comme</label>
+                  <select class="form-input" id="add-line-stat">
+                    <option value="">Autre (montant seulement)</option>
+                    <option value="walking">Dog Walking (quantité = promenades)</option>
+                    <option value="daycare">Day Care (quantité = journées)</option>
+                    <option value="boarding">Pension (quantité = nuits)</option>
+                    <option value="frais_deplacement">Frais de déplacement</option>
+                  </select>
+                </div>
               </div>
               <div class="form-group" id="add-line-chien-group">
                 <label class="form-label">Chien</label>
@@ -1066,9 +1092,11 @@ var UNITES = {
 function updateAddLineUnitLabel() {
   var svc = document.getElementById('add-line-service').value;
   var u = UNITES[svc] || UNITES.walking;
-  document.getElementById('add-line-qte-label').textContent = 'Quantité (' + u.p + ')';
+  document.getElementById('add-line-qte-label').textContent = svc === 'libre' ? 'Quantité' : 'Quantité (' + u.p + ')';
   var gc = document.getElementById('add-line-chien-group');
-  if (gc) gc.style.display = (svc === 'deplacement') ? 'none' : '';
+  if (gc) gc.style.display = (svc === 'deplacement' || svc === 'libre') ? 'none' : '';
+  var gl = document.getElementById('add-line-libre');
+  if (gl) gl.style.display = svc === 'libre' ? '' : 'none';   // v3.14
 }
 
 function toggleAddLineForm() {
@@ -1104,6 +1132,27 @@ function confirmAddLine() {
   if (!qte || qte <= 0) qte = 1;
   qte = Math.round(qte);
 
+  // v3.14 : ligne libre — libellé et prix saisis (ex. « Pension urgence »)
+  if (service === 'libre') {
+    var lib = (document.getElementById('add-line-libelle').value || '').trim();
+    var pu = Math.round(parseNum(document.getElementById('add-line-prix').value) * 100) / 100;
+    if (!lib) { frAlert({ type: 'attention', titre: 'Libellé manquant', message: 'Indiquez le texte de la ligne (ex. : Pension urgence).' }); return; }
+    if (!(pu > 0)) { frAlert({ type: 'attention', titre: 'Prix manquant', message: 'Indiquez le prix unitaire TTC.' }); return; }
+    var svcStat = document.getElementById('add-line-stat').value || null;
+    lineItemsData.push({
+      label: lib, service: svcStat, manuel: true, libre: true,
+      sousLabel: qte > 1 ? qte + ' × ' + eur(pu) : '',
+      qte: qte, prixUnit: pu, total: Math.round(qte * pu * 100) / 100,
+      color: null, tvaRate: getTvaRate(svcStat || 'default')
+    });
+    document.getElementById('add-line-libelle').value = ''; document.getElementById('add-line-prix').value = '';
+    useStoredTotals = false;
+    renderLineItems();
+    recalculateTotals();
+    document.getElementById('add-line-form').style.display = 'none';
+    return;
+  }
+
   var tarifs     = getTarifs(currentClient);
 
   // Déplacement inutile (chien absent, accès impossible…) : 5 € HT, soit 5,85 € TTC
@@ -1111,7 +1160,7 @@ function confirmAddLine() {
     var fraisTtc = tarifs.frais_deplacement_ttc || 5.85;
     var fraisHt  = tarifs.frais_deplacement_ht  || 5;
     lineItemsData.push({
-      label: 'Frais de déplacement', service: 'frais_deplacement',
+      label: 'Frais de déplacement', service: 'frais_deplacement', manuel: true,
       sousLabel: qte + ' ' + (qte > 1 ? 'déplacements' : 'déplacement') + ' · ' + eur(fraisHt) + ' HT l\'unité',
       qte: qte, prixUnit: fraisTtc, total: Math.round(qte * fraisTtc * 100) / 100,
       color: null, tvaRate: getTvaRate('frais_deplacement')
@@ -1134,7 +1183,7 @@ function confirmAddLine() {
     var nbDogs = Math.max(1, currentChiens.length);
     var combine = prixBase + prixReduit * (nbDogs - 1);
     var item = {
-      label: svc + ' · ' + noms.join(' + '), service: service, nbChiens: nbDogs,
+      label: svc + ' · ' + noms.join(' + '), service: service, nbChiens: nbDogs, manuel: true,
       sousLabel: uLabel,
       qte: qte, prixUnit: combine, total: Math.round(qte * combine * 100) / 100,
       color: null, tvaRate: getTvaRate(service)
@@ -1148,7 +1197,7 @@ function confirmAddLine() {
     var chien = currentChiens.find(function(c) { return c.id === chienVal; });
     var nom = chien ? chien.nom : '—';
     lineItemsData.push({
-      label: svc + ' · ' + nom, service: service, nbChiens: 1,
+      label: svc + ' · ' + nom, service: service, nbChiens: 1, manuel: true,
       sousLabel: uLabel,
       qte: qte, prixUnit: prixBase, total: Math.round(qte * prixBase * 100) / 100,
       color: null, tvaRate: getTvaRate(service)
@@ -1453,7 +1502,7 @@ async function initFactureExistante(id) {
     lineItemsData = f.lignes.map(function(l) {
       return { label: l.label, sousLabel: l.sousLabel, discountNote: l.discountNote, qte: l.qte,
                prixUnit: l.prixUnit, total: l.total, type: l.type, readOnly: !editable, ref_facture_id: l.ref_facture_id || null,
-               service: l.service || null, nbChiens: l.nb_chiens || undefined, jt_id: l.jt_id || undefined,
+               service: l.service || null, nbChiens: l.nb_chiens || undefined, jt_id: l.jt_id || undefined, manuel: l.manuel || undefined,
                color: (l.type === 'annulation' || (l.type === 'regularisation' && l.total < 0)) ? 'red' : null,
                tvaRate: l.tvaRate != null ? l.tvaRate : TVA_RATES.default };
     });
@@ -1574,6 +1623,7 @@ async function enregistrerFacture() {
                service: it.service || null, nb_chiens: it.nbChiens || undefined,   // v2.95 : pour les statistiques
                ref_facture_id: it.ref_facture_id || undefined,
                jt_id: it.jt_id || undefined,   // v3.01 : journée test facturée ici
+               manuel: it.manuel || undefined,  // v3.12 : ligne ajoutée à la main (statistiques)
                tvaRate: it.tvaRate != null ? it.tvaRate : TVA_RATES.default };
     });
     if (!(currentFacture && currentFacture.id)) payload.mensuelle = lignesDuPlanning;
@@ -1670,7 +1720,18 @@ async function envoyerFacture() {
   var echIso  = document.getElementById('facture-echeance-input').value;
   var estNC = currentFacture.statut === 'avoir' || /^NC-/.test(numero);
   var m;
-  if (estNC) {
+  var gl = estNC ? ligneGeste(currentFacture) : null;
+  if (gl) {
+    // v3.12 : note de crédit partielle (geste commercial)
+    var og = null, sg = null;
+    try { og = (await db.from('factures').select('numero,statut').eq('id', gl.geste_de).maybeSingle()).data; } catch (e) {}
+    try { sg = (await db.from('v_factures_suivi').select('solde').eq('id', gl.geste_de).maybeSingle()).data; } catch (e) {}
+    m = FR_MAIL.modeles.noteCreditGeste({
+      prenom: currentClient.prenom, numero: numero, facture: (og && og.numero) || gl.facture_numero || '',
+      periode: periode ? periodeLabel(periode).toLowerCase() : '', montant: total.replace('-', '').replace('−', ''),
+      motif: currentFacture.annulation_motif || '', reste: sg && sg.solde != null ? eur(+sg.solde) : null
+    });
+  } else if (estNC) {
     var orig = null;
     try { if (currentFacture.facture_origine_id) orig = (await db.from('factures').select('numero').eq('id', currentFacture.facture_origine_id).maybeSingle()).data; } catch (e) {}
     m = FR_MAIL.modeles.noteCredit({
@@ -1764,7 +1825,7 @@ async function afficherSuiviFacture() {
     var r2 = await db.from('v_factures_suivi').select('*').eq('id', f.id).maybeSingle(); if (!r2.error) sv = r2.data;
     var r3 = await db.from('emails_envoyes').select('type,statut,created_at,destinataire,erreur').eq('facture_id', f.id).order('created_at', { ascending: true });
     if (!r3.error) mails = r3.data || [];
-    var r4 = await db.from('paiements_imputations').select('montant,created_at,paiement_id,paiements(date_virement,reference,annule_le)').eq('facture_id', f.id);
+    var r4 = await db.from('paiements_imputations').select('montant,created_at,paiement_id,paiements(*)').eq('facture_id', f.id);   // v3.12 : * (note_credit_id si v70)
     if (!r4.error) pays = r4.data || [];
   } catch (e) { /* tables absentes : on affiche ce qu'on a */ }
 
@@ -1785,13 +1846,13 @@ async function afficherSuiviFacture() {
   if (fx.rappel_2_le && (parseFloat(fx.frais_dossier) || 0) > 0)
     ev.push({ d: String(fx.rappel_2_le) + 'z', txt: '+ ' + eur(parseFloat(fx.frais_dossier)) + ' de frais de dossier', coul: 'var(--red)' });
   var total = (parseFloat(fx.total_ttc) || 0) + (parseFloat(fx.frais_dossier) || 0), cumul = 0;
-  pays.map(function(p) { var pa = p.paiements || {}; return { date: pa.date_virement || p.created_at, m: parseFloat(p.montant) || 0, annule: !!pa.annule_le, ref: pa.reference }; })
+  pays.map(function(p) { var pa = p.paiements || {}; return { date: pa.date_virement || p.created_at, m: parseFloat(p.montant) || 0, annule: !!pa.annule_le, ref: pa.reference, nc: pa.note_credit_id ? (String(pa.note || '').match(/NC-\S+/) || ['note de crédit'])[0] : null }; })
       .sort(function(a, b) { return String(a.date).localeCompare(String(b.date)); })
       .forEach(function(p) {
-        if (p.annule) { ev.push({ d: String(p.date), txt: 'Paiement du ' + suiviDate(p.date) + ' annulé (' + eur(p.m) + ')', coul: 'var(--tf)' }); return; }
+        if (p.annule) { ev.push({ d: String(p.date), txt: (p.nc ? 'Geste ' + p.nc + ' du ' : 'Paiement du ') + suiviDate(p.date) + ' annulé (' + eur(p.m) + ')', coul: 'var(--tf)' }); return; }
         cumul += p.m;
         var reste = Math.max(0, Math.round((total - cumul) * 100) / 100);
-        ev.push({ d: String(p.date), coul: 'var(--green)', txt: 'Paiement reçu le ' + suiviDate(p.date) + ' : ' + eur(p.m) + (reste > 0.004 ? ' (reste ' + eur(reste) + ')' : ' — soldée') });
+        ev.push({ d: String(p.date), coul: 'var(--green)', txt: (p.nc ? 'Geste commercial le ' + suiviDate(p.date) + ' : note de crédit ' + p.nc + ', ' : 'Paiement reçu le ' + suiviDate(p.date) + ' : ') + eur(p.m) + (reste > 0.004 ? ' (reste ' + eur(reste) + ')' : ' — soldée') });
       });
   if (fx.statut === 'annulee') ev.push({ d: String(fx.annulee_le || ''), txt: 'Annulée par note de crédit le ' + suiviDate(fx.annulee_le), coul: 'var(--tf)' });
   ev.sort(function(a, b) { return a.d.localeCompare(b.d); });
@@ -1904,10 +1965,20 @@ async function afficherEtatNoteCredit(f) {
   var note = document.getElementById('inv-note');
   var estNC = f.statut === 'avoir' || /^NC-/.test(f.numero || '');
   if (btn) btn.style.display = (f.id && !estNC && f.statut !== 'annulee' && f.statut !== 'brouillon') ? '' : 'none';
+  var bg = document.getElementById('btn-geste');   // v3.12
+  if (bg) bg.style.display = (f.id && !estNC && f.statut !== 'annulee' && f.statut !== 'brouillon' && !f.historique) ? '' : 'none';
   if (!note) return;
   var txt = '';
   try {
-    if (estNC && f.facture_origine_id) {
+    var gl = ligneGeste(f);
+    if (estNC && gl) {
+      // v3.12 : note de crédit partielle (geste commercial)
+      var og = await db.from('factures').select('numero,date_emission').eq('id', gl.geste_de).maybeSingle();
+      txt = 'Note de crédit — geste commercial sur la facture ' + ((og.data && og.data.numero) || gl.facture_numero || '')
+        + (og.data && og.data.date_emission ? ' du ' + formatDateLongFR(og.data.date_emission) : '')
+        + (f.annulation_motif ? ' (' + f.annulation_motif + ')' : '')
+        + '. Ce montant est déduit de cette facture ; si elle est déjà réglée, il est déduit de la prochaine facture.';
+    } else if (estNC && f.facture_origine_id) {
       var o = await db.from('factures').select('numero,date_emission').eq('id', f.facture_origine_id).maybeSingle();
       txt = 'Note de crédit — annule entièrement la facture ' + ((o.data && o.data.numero) || '')
         + (o.data && o.data.date_emission ? ' du ' + formatDateLongFR(o.data.date_emission) : '')
@@ -1915,6 +1986,12 @@ async function afficherEtatNoteCredit(f) {
     } else if (f.statut === 'annulee') {
       var n = await db.from('factures').select('id,numero').eq('facture_origine_id', f.id).maybeSingle();
       txt = 'Facture annulée' + (n.data ? ' par la note de crédit ' + n.data.numero : '') + (f.annulation_motif ? ' — ' + f.annulation_motif : '') + '. Rien à payer.';
+    } else if (f.id && !estNC) {
+      // v3.12 : gestes commerciaux accordés sur cette facture
+      var gs = await gestesDeFacture(f.id);
+      if (gs.length) txt = (gs.length > 1 ? 'Gestes commerciaux : ' : 'Geste commercial : ') + gs.map(function(g) {
+        return 'note de crédit ' + g.numero + ' (' + eur(g.total_ttc) + ')';
+      }).join(', ') + ', déduit' + (gs.length > 1 ? 's' : 'e') + ' du montant à payer.';
     }
   } catch (e) {}
   if (txt) { note.textContent = txt; note.style.display = ''; }
@@ -1945,6 +2022,133 @@ async function annulerParNoteCredit() {
   var suite = await frConfirm({ titre: 'Note de crédit créée', message: 'Note de crédit **' + d.numero + '** créée.\n\nL\'ouvrir et l\'envoyer au client maintenant ?', ok: 'Ouvrir et envoyer', annuler: 'Ouvrir seulement', icone: 'succes' });
   var emb = new URLSearchParams(window.location.search).get('embed') === '1' ? '&embed=1' : '';
   window.location.href = window.location.pathname + '?id=' + encodeURIComponent(d.nc_id) + emb + (suite ? '&envoyer=1' : '');
+}
+
+// ════════════════════════════════════════
+// ── GESTE COMMERCIAL (v3.12, migration v70) : note de crédit partielle ──
+//  La facture reste valable ; une note de crédit NC-<numéro>-G1 est émise
+//  pour la partie offerte et déduite du reste à payer (ou de la prochaine
+//  facture si celle-ci est déjà réglée).
+// ════════════════════════════════════════
+function ligneGeste(f) {
+  var L = f && Array.isArray(f.lignes) ? f.lignes : [];
+  for (var i = 0; i < L.length; i++) if (L[i] && L[i].type === 'geste') return L[i];
+  return null;
+}
+async function gestesDeFacture(id) {
+  var r = await db.from('factures').select('id,numero,total_ttc').eq('geste_origine_id', id).order('created_at');
+  if (r.error) throw r.error;
+  return r.data || [];
+}
+function gesteEsc(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function gesteNum(v) { var x = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isNaN(x) ? 0 : x; }
+
+async function ouvrirGeste() {
+  var f = currentFacture;
+  if (!f || !f.id) return;
+  var deja = 0;
+  try { deja = (await gestesDeFacture(f.id)).reduce(function(s, g) { return s - (+g.total_ttc || 0); }, 0); }
+  catch (e) {
+    var m0 = (e && e.message) || '';
+    frAlert({ type: 'attention', titre: 'Migration v70 à exécuter',
+      message: /geste_origine_id|column|schema cache/.test(m0)
+        ? 'Exécutez sql/fr_migration_v70_geste_commercial.sql dans Supabase (SQL Editor), puis rechargez la page.'
+        : 'Impossible de lire les gestes de cette facture.\n\nDétail : ' + m0 });
+    return;
+  }
+  var max = Math.round(((+f.total_ttc || 0) - deja) * 100) / 100;
+  if (max <= 0.004) { frAlert({ type: 'info', titre: 'Rien à offrir', message: 'Les gestes déjà accordés couvrent toute la facture.' }); return; }
+  var L = (Array.isArray(f.lignes) ? f.lignes : []).map(function(l, i) { return { l: l, i: i }; }).filter(function(x) {
+    var l = x.l;
+    return l && (+l.total || 0) > 0 && (+l.qte || 0) > 0 && ['annulation', 'regularisation', 'note_credit', 'geste'].indexOf(l.type) === -1;
+  });
+
+  var ov = document.createElement('div');
+  ov.id = 'geste-modal';
+  ov.setAttribute('style', 'position:fixed;inset:0;z-index:9000;background:rgba(12,14,8,.6);display:flex;align-items:center;justify-content:center;padding:16px;');
+  var opts = L.map(function(x) {
+    var l = x.l, pu = (+l.total || 0) / (+l.qte || 1);
+    return '<option value="' + x.i + '">' + gesteEsc(l.label || 'Ligne') + ' — ' + l.qte + ' × ' + eur(pu) + '</option>';
+  }).join('') + '<option value="libre">Montant libre</option>';
+  var champ = 'width:100%;';
+  ov.innerHTML = '<div style="width:100%;max-width:460px;max-height:calc(100vh - 32px);overflow:auto;background:var(--s1);color:var(--tx);border:1px solid var(--bd2);border-radius:var(--rl);padding:20px 22px;box-shadow:0 24px 60px rgba(0,0,0,.4);">'
+    + '<div style="font-family:FRDisplay,Oswald,\'Arial Narrow\',sans-serif;font-weight:800;font-size:20px;margin-bottom:6px;">Geste commercial</div>'
+    + '<div style="font-size:12px;color:var(--td);line-height:1.55;margin-bottom:14px;">Facture <strong>' + gesteEsc(f.numero || '') + '</strong> : elle reste valable. Une note de crédit <strong>NC-' + gesteEsc(f.numero || '') + '-G…</strong> est émise pour la partie offerte et déduite du reste à payer (ou de la prochaine facture si celle-ci est déjà réglée).'
+    + (deja > 0 ? ' Déjà offert sur cette facture : ' + eur(deja) + '.' : '') + '</div>'
+    + '<label class="form-label">Prestation offerte</label><select class="form-input" id="geste-ligne" style="' + champ + 'margin-bottom:12px;">' + opts + '</select>'
+    + '<div id="geste-bloc-qte"><label class="form-label" id="geste-qte-label">Quantité offerte</label><input class="form-input" id="geste-qte" type="number" min="1" step="1" value="1" style="' + champ + 'margin-bottom:12px;"></div>'
+    + '<div id="geste-bloc-libre" style="display:none;"><label class="form-label">Libellé</label><input class="form-input" id="geste-libelle" value="Geste commercial" style="' + champ + 'margin-bottom:12px;">'
+    + '<label class="form-label">Montant offert (€ TTC)</label><input class="form-input" id="geste-montant" type="number" min="0.01" step="0.01" style="' + champ + 'margin-bottom:12px;"></div>'
+    + '<label class="form-label">Motif (facultatif, visible par le client)</label><input class="form-input" id="geste-motif" placeholder="Ex. : hospitalisation" style="' + champ + 'margin-bottom:12px;">'
+    + '<div id="geste-resume" style="padding:10px 12px;border-radius:8px;background:var(--s2);font-size:12.5px;margin-bottom:14px;"></div>'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;"><button class="btn btn-outline" id="geste-annuler">Annuler</button><button class="btn btn-accent" id="geste-ok">Créer la note de crédit</button></div></div>';
+  document.body.appendChild(ov);
+  var $ = function(id) { return document.getElementById(id); };
+  function fermer() { if (ov.parentNode) ov.parentNode.removeChild(ov); }
+
+  function lignes() {
+    var v = $('geste-ligne').value;
+    if (v === 'libre') {
+      var m = Math.round(gesteNum($('geste-montant').value) * 100) / 100;
+      if (m <= 0) return { err: 'Indiquez le montant offert.' };
+      return { lignes: [{ label: ($('geste-libelle').value || '').trim() || 'Geste commercial', sousLabel: 'Montant offert',
+        qte: 1, prixUnit: -m, total: -m, tvaRate: TVA_RATES.default }], total: m };
+    }
+    var l = f.lignes[+v], q = Math.round(gesteNum($('geste-qte').value));
+    if (!(q >= 1)) return { err: 'Indiquez la quantité offerte.' };
+    if (q > (+l.qte || 0)) return { err: 'Au plus ' + l.qte + ' sur cette ligne.' };
+    var pu = (+l.total || 0) / (+l.qte || 1), tot = Math.round(q * pu * 100) / 100;
+    var u = UNITES[l.service] || null;
+    return { lignes: [{ label: 'Geste commercial · ' + (l.label || ''), sousLabel: u ? q + ' ' + (q > 1 ? u.p : u.s) + ' offerte' + (q > 1 ? 's' : '') : q + ' offert' + (q > 1 ? 's' : ''),   // séance, journée, nuit : féminin
+      service: l.service || null, nb_chiens: l.nb_chiens || undefined, qte: q, prixUnit: -Math.round(pu * 100) / 100, total: -tot,
+      tvaRate: l.tvaRate != null ? l.tvaRate : TVA_RATES.default }], total: tot };
+  }
+  function maj() {
+    var libre = $('geste-ligne').value === 'libre';
+    $('geste-bloc-qte').style.display = libre ? 'none' : '';
+    $('geste-bloc-libre').style.display = libre ? '' : 'none';
+    if (!libre) { var l = f.lignes[+$('geste-ligne').value], u = UNITES[l.service]; $('geste-qte').max = l.qte; $('geste-qte-label').textContent = 'Quantité offerte (' + (u ? u.p : 'unités') + ', au plus ' + l.qte + ')'; }
+    var r = lignes();
+    $('geste-resume').innerHTML = r.err ? '<span style="color:var(--td);">' + gesteEsc(r.err) + '</span>'
+      : (r.total > max + 0.004 ? '<span style="color:var(--red);">' + eur(r.total) + ' : dépasse le montant restant à offrir (' + eur(max) + ').</span>'
+      : 'Note de crédit : <strong style="color:var(--green);">−' + eur(r.total) + ' TTC</strong>');
+  }
+  ['geste-ligne', 'geste-qte', 'geste-montant', 'geste-libelle'].forEach(function(id) { $(id).addEventListener('input', maj); $(id).addEventListener('change', maj); });
+  $('geste-annuler').onclick = fermer;
+  ov.addEventListener('click', function(e) { if (e.target === ov) fermer(); });
+  if (!L.length) $('geste-ligne').value = 'libre';
+  maj();
+
+  $('geste-ok').onclick = async function() {
+    var r = lignes();
+    if (r.err) { frAlert({ type: 'attention', titre: 'Geste incomplet', message: r.err }); return; }
+    if (r.total > max + 0.004) { frAlert({ type: 'attention', titre: 'Montant trop élevé', message: 'Au plus ' + eur(max) + ' sur cette facture.' }); return; }
+    var motif = ($('geste-motif').value || '').trim();
+    var btn = $('geste-ok'); btn.disabled = true; btn.textContent = '…';
+    var res = await db.rpc('fr_facture_geste', { p_facture: f.id, p_lignes: r.lignes, p_motif: motif || null });
+    btn.disabled = false; btn.textContent = 'Créer la note de crédit';
+    if (res.error) {
+      var m = res.error.message || '';
+      frAlert({ type: 'erreur', titre: 'Geste impossible',
+        message: /depasse/.test(m) ? 'Le total des gestes dépasserait le montant de la facture.'
+          : /FR_GESTE:statut/.test(m) ? 'Impossible sur une facture annulée, un brouillon ou une note de crédit.'
+          : /historique/.test(m) ? 'Impossible sur une facture d\'avant l\'app.'
+          : /interdit/.test(m) ? 'Réservé à l\'administrateur.'
+          : /fr_facture_geste|does not exist|schema cache/.test(m) ? 'Migration v70 à exécuter dans Supabase (sql/fr_migration_v70_geste_commercial.sql).'
+          : 'La note de crédit n\'a pas pu être créée.\n\nDétail : ' + m });
+      return;
+    }
+    fermer();
+    var d = res.data || {};
+    var ded = +d.deduit_facture || 0, av = +d.reste_en_avoir || 0;
+    var suite = await frConfirm({ titre: 'Note de crédit créée', icone: 'succes',
+      message: 'Note de crédit **' + d.numero + '** créée (−' + eur(r.total) + ').\n\n'
+        + (ded > 0.004 ? eur(ded) + ' déduits de la facture ' + (f.numero || '') + '.' : '')
+        + (av > 0.004 ? (ded > 0.004 ? ' ' : '') + eur(av) + ' en avoir : déduits de la prochaine facture.' : '')
+        + '\n\nL\'ouvrir et l\'envoyer au client maintenant ?', ok: 'Ouvrir et envoyer', annuler: 'Ouvrir seulement' });
+    var emb = new URLSearchParams(window.location.search).get('embed') === '1' ? '&embed=1' : '';
+    window.location.href = window.location.pathname + '?id=' + encodeURIComponent(d.nc_id) + emb + (suite ? '&envoyer=1' : '');
+  };
 }
 
 async function marquerPayeeFacture() {

@@ -609,6 +609,11 @@ tr:hover td { background: rgba(255,255,255,0.02); }
         <div style="position:relative;height:220px;"><canvas id="hist-svc"></canvas></div>
         <div id="hist-resume" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:14px;"></div>
       </div>
+      <!-- v3.13 : annulations du client (même règle que Statistiques → Annulations par client) -->
+      <div class="card">
+        <div class="card-head"><div class="card-title">Annulations</div><span id="ann-cli-moy" style="font-size:12px;color:var(--td);"></span></div>
+        <div id="ann-cli-body"><div style="padding:14px 0;font-size:12px;color:var(--tf);">Calcul…</div></div>
+      </div>
     </div>
 
     <!-- ── ONGLET HISTORIQUE ── -->
@@ -1570,13 +1575,23 @@ function joursRecurrenceTxt(r) {
   return r.jours_recurrence.split(',').map(function(j) { return JOUR_LABELS[j.trim()] || j; }).join(', ');
 }
 
-// Séances annulées une à une (dates exclues) : barrées en rouge sous la réservation
+// Séances annulées une à une (dates exclues) : barrées en rouge sous la réservation.
+// v3.15 : les promenades remplacées par la pension / le Day Care (v72) à part, en gris.
+var REMPL_CLI = {};   // 'resaId|AAAA-MM-JJ' → 'remplace_pension' | 'remplace_daycare'
 function datesAnnuleesHtml(r) {
   var ex = (r.dates_exclues || '').split(',').map(function(x) { return x.trim(); }).filter(Boolean).sort();
   if (!ex.length) return '';
-  return '<div style="font-size:11px;color:var(--red);margin-top:3px;">'
-    + ex.map(function(d) { return '<s>' + new Date(d + 'T00:00:00').toLocaleDateString('fr-LU', { day: '2-digit', month: 'short' }) + '</s>'; }).join(' · ')
-    + ' <span style="opacity:.8;">annulée' + (ex.length > 1 ? 's' : '') + '</span></div>';
+  function jj(d) { return new Date(d + 'T00:00:00').toLocaleDateString('fr-LU', { day: '2-digit', month: 'short' }); }
+  var ann = ex.filter(function(d) { return !REMPL_CLI[r.id + '|' + d]; });
+  var pen = ex.filter(function(d) { return REMPL_CLI[r.id + '|' + d] === 'remplace_pension'; });
+  var dc  = ex.filter(function(d) { return REMPL_CLI[r.id + '|' + d] === 'remplace_daycare'; });
+  var h = '';
+  if (ann.length) h += '<div style="font-size:11px;color:var(--red);margin-top:3px;">'
+    + ann.map(function(d) { return '<s>' + jj(d) + '</s>'; }).join(' · ')
+    + ' <span style="opacity:.8;">annulée' + (ann.length > 1 ? 's' : '') + '</span></div>';
+  if (pen.length) h += '<div style="font-size:11px;color:var(--td);margin-top:3px;">' + pen.map(jj).join(' · ') + ' · remplacée' + (pen.length > 1 ? 's' : '') + ' par la pension</div>';
+  if (dc.length) h += '<div style="font-size:11px;color:var(--td);margin-top:3px;">' + dc.map(jj).join(' · ') + ' · remplacée' + (dc.length > 1 ? 's' : '') + ' par le Day Care</div>';
+  return h;
 }
 
 function loadReservations(resas) {
@@ -1664,7 +1679,12 @@ async function loadAnnulationDetails(resas) {
       var ro = await db.from('annulations_occurrences')
         .select('id,date_occurrence,annule_par,annulation_tardive,facture_pourcentage,reservation_id')
         .in('reservation_id', rids);
-      occ = ro.data || [];
+      // v3.15 : une promenade remplacée par la pension / le Day Care n'est pas une annulation
+      var remp = {}, avant = Object.keys(REMPL_CLI).length;
+      (ro.data || []).forEach(function(a) { if (/^remplace_/.test(String(a.annule_par || ''))) remp[a.reservation_id + '|' + String(a.date_occurrence).slice(0, 10)] = a.annule_par; });
+      REMPL_CLI = remp;
+      if (Object.keys(remp).length || avant) loadReservations(resas);   // libellés « remplacée par … »
+      occ = (ro.data || []).filter(function(a) { return !/^remplace_/.test(String(a.annule_par || '')); });
     }
   } catch(e) { console.error('annulations occurrences (fiche client):', e); }
 
@@ -1735,6 +1755,15 @@ function moisC(per, court) {
   return m.charAt(0).toUpperCase() + m.slice(1) + ' ' + p[0];
 }
 function estFactureValide(f) { return f && f.statut !== 'annulee' && f.statut !== 'avoir'; }
+// v3.12 : note de crédit partielle (geste commercial) — sa ligne « geste » porte la facture d'origine
+function ligneGesteC(f) { return f && f.statut === 'avoir' && Array.isArray(f.lignes) ? (f.lignes.filter(function(l) { return l && l.type === 'geste'; })[0] || null) : null; }
+function gesteValideC(f) {
+  var g = ligneGesteC(f); if (!g) return false;
+  var o = (FACTURES_CLIENT || []).filter(function(x) { return x.id === g.geste_de; })[0];
+  return !!o && o.statut !== 'annulee' && o.statut !== 'brouillon';
+}
+// Compte dans le « facturé » : facture valable émise, ou geste commercial (montant négatif)
+function compteFacture(f) { return (estFactureValide(f) && f.statut !== 'brouillon') || gesteValideC(f); }
 function resteFacture(f) {
   if (!estFactureValide(f)) return 0;
   var s = SUIVI_CLIENT[f.id];
@@ -1805,8 +1834,9 @@ function renderTableFactures() {
     var badge = 'b-muted', label = f.statut || '—', sous = '';
     if (f.statut === 'avoir') {
       badge = 'b-blue'; label = 'Note de crédit';
-      var o = parId[f.facture_origine_id];
-      sous = 'Annule la facture ' + (o ? (o.numero || o.numero_facture) : '');
+      var gC = ligneGesteC(f);
+      var o = parId[gC ? gC.geste_de : f.facture_origine_id];
+      sous = (gC ? 'Geste commercial sur la facture ' : 'Annule la facture ') + (o ? (o.numero || o.numero_facture) : (gC ? gC.facture_numero || '' : ''));
     } else if (f.statut === 'annulee') {
       badge = 'b-muted'; label = 'Annulée';
       var nc = ncDe[f.id];
@@ -1869,11 +1899,12 @@ function renderAvoirsClient() {
   if (!ncs.length) {
     h += '';
   } else {
-    h += '<div class="table-wrap"><table><thead><tr><th>Note de crédit</th><th>Facture annulée</th><th>Période</th><th>Montant</th><th>Émise le</th><th>Motif</th><th></th></tr></thead><tbody>'
+    h += '<div class="table-wrap"><table><thead><tr><th>Note de crédit</th><th>Facture</th><th>Période</th><th>Montant</th><th>Émise le</th><th>Motif</th><th></th></tr></thead><tbody>'
       + ncs.map(function(n) {
-          var o = parId[n.facture_origine_id] || {};
+          var gN = ligneGesteC(n);   // v3.12 : geste commercial (NC partielle)
+          var o = parId[gN ? gN.geste_de : n.facture_origine_id] || {};
           return '<tr><td class="td-main" style="font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;color:var(--blue);">' + escA(n.numero || n.numero_facture || '—') + '</td>'
-            + '<td>' + escA(o.numero || o.numero_facture || '—') + '</td>'
+            + '<td>' + escA(o.numero || o.numero_facture || (gN && gN.facture_numero) || '—') + (gN ? ' <span style="font-size:10.5px;color:var(--td);">· geste</span>' : ' <span style="font-size:10.5px;color:var(--td);">· annulée</span>') + '</td>'
             + '<td>' + moisC(n.periode || o.periode) + '</td>'
             + '<td class="td-main" style="color:var(--blue);">' + eurC(Math.abs(+n.total_ttc || 0)) + '</td>'
             + '<td>' + dateC(n.date_emission || n.created_at) + '</td>'
@@ -1904,6 +1935,148 @@ function factureDuMois(per) {
 // Toutes les factures valides d'un mois (facture du mois + factures ajoutées à la main)
 function facturesDuMois(per) {
   return (FACTURES_CLIENT || []).filter(function(f) { return f.periode === per && estFactureValide(f) && f.statut !== 'brouillon'; });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  v3.13 — ANNULATIONS DU CLIENT (Gabriel, 02/11/2026)
+//  Même règle que Statistiques → « Annulations par client » (v3.11) :
+//  taux = annulations gratuites à la demande du client, faites moins de
+//  7 jours avant la séance, sur les séances réservées (faites + annulées
+//  par le client, par chien). Taux et palier sur 3 mois (comme la page
+//  Statistiques), rappel sur 12 mois ; répartition sur 12 mois.
+//  Moyenne : tous les clients actifs (hors tests) avec au moins 8 séances.
+// ══════════════════════════════════════════════════════════════
+var ANN_CLI_PREAVIS = 7, ANN_CLI_MIN = 8;
+function annIso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function annMoinsJ(n) { var d = new Date(); d.setDate(d.getDate() - n); return annIso(d); }
+function annPalier(t) { return t > 30 ? ['b-red', 'à arrêter ?'] : t > 20 ? ['b-accent', 'à lui parler'] : t > 10 ? ['b-amber', 'à surveiller'] : ['b-green', 'normal']; }
+function annJours(dSeance, creeLe) {
+  if (!creeLe) return null;
+  return (new Date(dSeance + 'T12:00:00') - new Date(String(creeLe).slice(0, 10) + 'T12:00:00')) / 864e5;
+}
+// Lecture des annulations à l'unité (avec created_at, pct_initial) par lots de 150 réservations
+async function annLire(ids, debut, fin) {
+  var out = [];
+  for (var i = 0; i < ids.length; i += 150) {
+    var a = await db.from('annulations_occurrences').select('*').in('reservation_id', ids.slice(i, i + 150))
+      .gte('date_occurrence', debut).lte('date_occurrence', fin);
+    if (a.error) throw a.error;
+    out = out.concat(a.data || []);
+  }
+  return out;
+}
+// Compte réservé / gratuites courtes pour un client sur [debut, fin]
+function annTaux(seances, occ, resaParId, nbChiens, debut, fin) {
+  var res = 0, court = 0;
+  seances.forEach(function(x) { if (x.date >= debut && x.date <= fin) res += x.presents.length; });
+  occ.forEach(function(a) {
+    var d = String(a.date_occurrence).slice(0, 10), r = resaParId[a.reservation_id];
+    if (!r || d < debut || d > fin || a.annule_par !== 'client') return;
+    var poids = r.chien_id ? 1 : Math.max(1, nbChiens);
+    res += poids;
+    if ((+a.facture_pourcentage || 0) > 0 || a.annulation_tardive || (+a.pct_initial || 0) > 0) return;
+    var j = annJours(d, a.created_at);
+    if (j != null && j < ANN_CLI_PREAVIS) court += poids;
+  });
+  return { res: res, court: court, taux: res ? Math.round(Math.min(court, res) / res * 100) : 0 };
+}
+async function chargerAnnulationsClient(d) {
+  var el = document.getElementById('ann-cli-body'), moyEl = document.getElementById('ann-cli-moy');
+  if (!el) return;
+  function e(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  try {
+    var n0 = new Date(), auj = annIso(n0), d91 = annMoinsJ(91), d365 = annIso(new Date(n0.getFullYear(), n0.getMonth() - 11, 1));   // 12 mois = ceux de l'Historique
+    var resas = (d.reservations || []), parId = {};
+    resas.forEach(function(r) { parId[r.id] = r; });
+    var nbCh = (d.chiens || []).filter(function(c) { return c.actif !== false; }).length;
+    var occ = await annLire(resas.map(function(r) { return r.id; }), d365, auj);
+    // Séances faites (et montants des tardives facturées) d'après le moteur de facturation
+    var dd = { client: d.client, chiens: d.chiens, reservations: resas, annulations: occ };
+    var c12 = FR_FACT.calculer(dd, d365, auj, {});
+    var t3 = annTaux(c12.seances, occ, parId, nbCh, d91, auj), t12 = annTaux(c12.seances, occ, parId, nbCh, d365, auj);
+
+    // Répartition sur 12 mois (séances × chiens, comme le taux)
+    var R = { temps: 0, court: 0, tard: 0, tardMt: 0, offertes: 0, gabriel: 0, chaleur: 0, autres: 0 };
+    occ.forEach(function(a) {
+      var r = parId[a.reservation_id]; if (!r) return;
+      if (/^remplace_/.test(String(a.annule_par || ''))) return;   // v3.15 : remplacée, pas annulée
+      var poids = r.chien_id ? 1 : Math.max(1, nbCh);
+      if (a.annule_par === 'gabriel') { R.gabriel += poids; return; }
+      if (a.annule_par === 'chaleur') { R.chaleur += poids; return; }
+      if (a.annule_par !== 'client') { R.autres += poids; return; }
+      if ((+a.facture_pourcentage || 0) > 0) { R.tard += poids; return; }
+      if (a.annulation_tardive || (+a.pct_initial || 0) > 0) { R.offertes += poids; return; }
+      var j = annJours(String(a.date_occurrence).slice(0, 10), a.created_at);
+      if (j != null && j < ANN_CLI_PREAVIS) R.court += poids; else R.temps += poids;
+    });
+    c12.seances.forEach(function(x) { (x.annules || []).forEach(function(y) { if ((+y.pct || 0) > 0) R.tardMt += (+y.montant || 0); }); });
+
+    function tuileA(l, v, sous, coul) {
+      return '<div style="background:var(--s2);border-radius:8px;padding:10px;"><div style="font-size:10px;color:var(--tf);text-transform:uppercase;letter-spacing:0.08em;">' + l + '</div>'
+        + '<div style="font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;font-size:18px;color:' + (coul || 'var(--tx)') + ';margin-top:3px;">' + v + '</div>'
+        + (sous ? '<div style="font-size:10.5px;color:var(--td);margin-top:2px;">' + sous + '</div>' : '') + '</div>';
+    }
+    var h = '';
+    if (t3.res >= ANN_CLI_MIN) {
+      var pl = annPalier(t3.taux);
+      h += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">'
+        + '<span class="badge ' + pl[0] + '" style="font-size:13px;padding:5px 12px;">' + t3.taux + ' %</span>'
+        + '<span style="font-size:13px;font-weight:700;">' + pl[1] + '</span>'
+        + '<span style="font-size:12px;color:var(--td);">3 derniers mois · ' + t3.court + ' annulation' + (t3.court > 1 ? 's' : '') + ' gratuite' + (t3.court > 1 ? 's' : '') + ' à moins de ' + ANN_CLI_PREAVIS + ' j sur ' + t3.res + ' séances réservées'
+        + (t12.res >= ANN_CLI_MIN ? ' · 12 mois : ' + t12.taux + ' %' : '') + '</span></div>';
+    } else {
+      h += '<div style="font-size:12.5px;color:var(--td);margin-bottom:12px;">Pas assez de séances sur 3 mois pour un taux (' + t3.res + ', il en faut ' + ANN_CLI_MIN + ')'
+        + (t12.res >= ANN_CLI_MIN ? ' · 12 mois : <strong>' + t12.taux + ' %</strong>' : '') + '.</div>';
+    }
+    h += '<div style="font-size:10px;color:var(--tf);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;">Répartition — 12 derniers mois</div>'
+      + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;">'
+      + tuileA('Gratuites, ' + ANN_CLI_PREAVIS + ' j ou plus avant', R.temps, 'hors du taux')
+      + tuileA('Gratuites, moins de ' + ANN_CLI_PREAVIS + ' j avant', R.court, 'comptent dans le taux', R.court ? 'var(--amber)' : null)
+      + tuileA('Tardives facturées', R.tard, R.tardMt > 0.004 ? eurC(R.tardMt) + ' facturés' : '', R.tard ? 'var(--red)' : null)
+      + tuileA('Passées à 0 % par vous', R.offertes, 'tardives offertes')
+      + tuileA('« Moi (Gabriel) »', R.gabriel, 'du fait de Forest Rangers')
+      + tuileA('Chaleurs', R.chaleur, '')
+      + (R.autres ? tuileA('Autres', R.autres, 'sans « Qui annule ? »') : '')
+      + '</div>'
+      + '<div style="font-size:11px;color:var(--tf);line-height:1.5;margin-top:10px;">En séances × chiens. Taux : annulations gratuites « à la demande du client » faites moins de ' + ANN_CLI_PREAVIS + ' jours avant la séance, sur les séances réservées (faites + annulées par le client). Ne comptent pas : tardives facturées, tardives passées à 0 % par vous, « Moi (Gabriel) », chaleurs. Paliers : jusqu\'à 10 % normal · 10–20 % à surveiller · 20–30 % à lui parler · plus de 30 % à arrêter ? Même calcul que Statistiques → Annulations par client.</div>';
+    el.innerHTML = h;
+    // Moyenne de tous les clients (3 mois) : chargée ensuite, sans bloquer la carte
+    if (moyEl) moyEl.textContent = 'moyenne : calcul…';
+    annMoyenneClients(d91, auj).then(function(m) {
+      if (moyEl) moyEl.textContent = m == null ? '' : 'Moyenne de tous les clients : ' + m + ' %';
+    }).catch(function(err) { console.log('moyenne annulations :', err); if (moyEl) moyEl.textContent = ''; });
+  } catch (err) {
+    console.error('Annulations client :', err);
+    el.innerHTML = '<div style="padding:10px 0;font-size:12px;color:var(--td);">Annulations indisponibles — ' + e(err.message || err) + '</div>';
+  }
+}
+var _annMoyenne = null;
+async function annMoyenneClients(debut, fin) {
+  if (_annMoyenne) return _annMoyenne;
+  _annMoyenne = (async function() {
+    var T = await FR_FACT.calculerTous(db, debut, fin, {});
+    var ids = T.clients.map(function(r) { return r.client.id; });
+    if (!ids.length) return null;
+    var rs = [];
+    for (var i = 0; i < ids.length; i += 100) {
+      var q = await db.from('reservations').select('id,client_id,chien_id,date_debut,date_fin,date_fin_recurrence').in('client_id', ids.slice(i, i + 100)).lte('date_debut', fin);
+      if (q.error) throw q.error;
+      rs = rs.concat((q.data || []).filter(function(r) { return String(r.date_fin_recurrence || r.date_fin || r.date_debut).slice(0, 10) >= debut; }));
+    }
+    var parId = {}; rs.forEach(function(r) { parId[r.id] = r; });
+    var occ = await annLire(rs.map(function(r) { return r.id; }), debut, fin);
+    var ch = await db.from('chiens').select('client_id,actif').in('client_id', ids);
+    var nb = {}; (ch.data || []).forEach(function(c) { if (c.actif !== false) nb[c.client_id] = (nb[c.client_id] || 0) + 1; });
+    var totR = 0, totC = 0;
+    T.clients.forEach(function(r) {
+      var id = r.client.id;
+      var o = occ.filter(function(a) { var x = parId[a.reservation_id]; return x && x.client_id === id; });
+      var t = annTaux(r.seances, o, parId, nb[id] || 1, debut, fin);
+      if (t.res >= ANN_CLI_MIN) { totR += t.res; totC += Math.min(t.court, t.res); }
+    });
+    return totR ? Math.round(totC / totR * 100) : null;
+  })();
+  try { return await _annMoyenne; } catch (err) { _annMoyenne = null; throw err; }
 }
 
 async function chargerStatsClient(force) {
@@ -1979,7 +2152,7 @@ async function chargerStatsClient(force) {
     var factureParMois = {}, realiseParMois = {}, svcParMois = { walking: [], daycare: [], boarding: [] };
     var cumul = { walking: 0, daycare: 0, boarding: 0, annulees: 0, horsZone: 0, transport: 0, facture: 0 };
     hist.forEach(function(per, i) {
-      factureParMois[per] = (FACTURES_CLIENT || []).filter(function(f) { return f.periode === per && estFactureValide(f) && f.statut !== 'brouillon'; })
+      factureParMois[per] = (FACTURES_CLIENT || []).filter(function(f) { return f.periode === per && compteFacture(f); })
         .reduce(function(s, f) { return s + (+f.total_ttc || 0); }, 0);
       cumul.facture += factureParMois[per];
       var c = calc[per];
@@ -1999,8 +2172,9 @@ async function chargerStatsClient(force) {
     function tuile(l, v) { return '<div style="background:var(--s2);border-radius:8px;padding:10px;"><div style="font-size:10px;color:var(--tf);text-transform:uppercase;letter-spacing:0.08em;">' + l + '</div><div style="font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;font-size:18px;color:var(--tx);margin-top:3px;">' + v + '</div></div>'; }
     document.getElementById('hist-resume').innerHTML =
         tuile('Dog Walking', cumul.walking) + tuile('Day Care', cumul.daycare) + tuile('Boarding (nuits)', cumul.boarding)
-      + tuile('Annulations', cumul.annulees) + tuile('Trajets hors zone', cumul.horsZone) + tuile('Transports Day Care', cumul.transport);
+      + tuile('Annulations', cumul.annulees) + tuile('Trajets hors zone', cumul.horsZone) + tuile('Transports facturés', cumul.transport);
     _statsClientEtat = 2;
+    chargerAnnulationsClient(d);   // v3.13 (ne bloque pas le reste de l'onglet)
   } catch (e) {
     console.error('Stats client :', e);
     _statsClientEtat = 0;
@@ -2013,7 +2187,7 @@ function renderPrevisionsClient(an) {
   if (!body) return;
   var P = _prevClient;
   var factureAnnee = (FACTURES_CLIENT || []).filter(function(f) {
-    return f.periode && f.periode.slice(0, 4) === String(an) && estFactureValide(f) && f.statut !== 'brouillon'
+    return f.periode && f.periode.slice(0, 4) === String(an) && compteFacture(f)
       && !P.some(function(p) { return p.per === f.periode && !p.arriere; });
   }).reduce(function(s, f) { return s + (+f.total_ttc || 0); }, 0);
   var prevuAnnee = P.filter(function(p) { return !p.arriere && p.per.slice(0, 4) === String(an); }).reduce(function(s, p) { return s + p.montant; }, 0);
