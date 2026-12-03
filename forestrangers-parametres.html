@@ -747,10 +747,9 @@ html.light .info-box.green { background: rgba(46,125,50,0.09); border-color: rgb
             <button class="btn btn-accent" style="font-size:10px;padding:6px 12px;" onclick="saveCapacites()">Enregistrer</button>
           </div>
           <div style="padding:14px 16px;">
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
-              <div><label class="form-label">Max chiens tournée</label><input type="number" class="form-input" id="capacite-tournee" value="10" style="text-align:center;"></div>
-              <div><label class="form-label">Max grands chiens</label><input type="number" class="form-input" id="max-grands-chiens" value="3" style="text-align:center;"></div>
+            <div style="display:grid;grid-template-columns:1fr 2fr;gap:14px;align-items:end;">
               <div><label class="form-label">Max pension</label><input type="number" class="form-input" id="capacite-pension" value="5" style="text-align:center;"></div>
+              <div style="font-size:11.5px;color:var(--text-faint);line-height:1.5;">Les places des promenades ne se règlent plus ici : elles viennent de chaque camionnette (onglet Camionnettes : places, grands chiens, place bonus).</div>
             </div>
           </div>
         </div>
@@ -779,6 +778,34 @@ html.light .info-box.green { background: rgba(46,125,50,0.09); border-color: rgb
               </div>
               <div style="font-size:11px;color:var(--text-faint);">Strassen, Bertrange, Walferdange, Hesperange</div>
             </div>
+          </div>
+        </div>
+
+        <!-- Tournées par créneau et contrôle des places (v3.24, migration v80) -->
+        <div class="card" style="margin-top:16px;">
+          <div class="card-head">
+            <span class="card-title">Tournées par créneau</span>
+            <span id="controle-places-etat" style="font-size:11px;font-weight:700;margin-left:auto;margin-right:10px;color:var(--text-faint);">—</span>
+            <button class="btn btn-accent" id="controle-places-btn" style="font-size:10px;padding:6px 12px;" onclick="basculerControlePlaces()">—</button>
+          </div>
+          <div style="padding:12px 16px;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--text-dim);line-height:1.55;">
+            Quand le contrôle est allumé, un client ne peut réserver une promenade que sur un créneau dont la tournée passe chez lui, et seulement s'il reste de la place dans la camionnette du ranger (chiens de Day Care et de pension compris, pour vos tournées du matin et de midi). Vous n'êtes jamais bloqué.
+          </div>
+          <div id="tournees-alertes"></div>
+          <div id="tournees-list">
+            <div style="padding:14px 16px;font-size:12px;color:var(--text-faint);">Chargement…</div>
+          </div>
+        </div>
+
+        <!-- Décor de Noël de l'espace client (v3.25) -->
+        <div class="card" style="margin-top:16px;">
+          <div class="card-head">
+            <span class="card-title">Décor de Noël</span>
+            <span id="decor-noel-etat" style="font-size:11px;font-weight:700;margin-left:auto;margin-right:10px;color:var(--text-faint);">—</span>
+            <button class="btn btn-accent" id="decor-noel-btn" style="font-size:10px;padding:6px 12px;" onclick="basculerDecorNoel()">—</button>
+          </div>
+          <div style="padding:12px 16px;font-size:11.5px;color:var(--text-dim);line-height:1.55;">
+            Accueil de l'espace client : scène de forêt sous la neige, « Joyeuses fêtes » et trois rappels (Dog Walking, Day Care, Boarding) lus dans le calendrier. Affiché tout seul du 1er décembre au 6 janvier, en mode jour comme en mode nuit. Éteignez-le ici pour le retirer tout de suite.
           </div>
         </div>
 
@@ -877,6 +904,29 @@ html.light .info-box.green { background: rgba(46,125,50,0.09); border-color: rgb
       <button class="btn btn-outline" id="zone-btn-suppr" onclick="supprimerZone()" style="margin-right:auto;color:var(--red);border-color:var(--red);">Supprimer</button>
       <button class="btn btn-outline" onclick="closeModal('modal-zone')">Annuler</button>
       <button class="btn btn-accent" onclick="enregistrerZone()">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal : Tournée d'un créneau (v3.24) -->
+<div class="modal-overlay" id="modal-tournee">
+  <div class="modal">
+    <div class="modal-title" id="modal-tournee-titre">Tournée</div>
+    <input type="hidden" id="tournee-creneau">
+    <div class="form-group">
+      <label class="form-label">Localités desservies sur ce créneau</label>
+      <textarea class="form-input" id="tournee-localites" rows="5"
+        placeholder="Kopstal, Bridel, Kehlen..."
+        style="resize:vertical;min-height:100px;"></textarea>
+      <div style="font-size:11px;color:var(--text-faint);margin-top:5px;line-height:1.5;">
+        Séparez les localités par une virgule ou un retour à la ligne.<br>
+        <strong>Luxembourg-Ville :</strong> écrivez « Luxembourg » pour toute la Ville, ou seulement certains <em>quartiers</em> (Eich, Beggen…).<br>
+        Liste vide : aucune restriction sur ce créneau. Le secteur d'un dogwalker (fiche ranger) s'ajoute tout seul, ses jours et sur son créneau.
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" onclick="closeModal('modal-tournee')">Annuler</button>
+      <button class="btn btn-accent" onclick="enregistrerTournee()">Enregistrer</button>
     </div>
   </div>
 </div>
@@ -1841,7 +1891,7 @@ function renderFeries() {
     var d = new Date(f.date + 'T00:00:00');
     var passe = f.date < aujourdhui;
     return '<div style="display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);opacity:' + (passe ? '0.5' : '1') + ';">'
-      + '<span style="font-size:12px;color:var(--text);">' + f.nom + '</span>'
+      + '<span style="font-size:12px;color:var(--text);">' + echapper(f.nom) + '</span>'
       + '<span style="font-size:11.5px;color:var(--text-faint);white-space:nowrap;">'
       + d.toLocaleDateString('fr-LU', { weekday: 'short', day: 'numeric', month: 'short' }) + '</span></div>';
   }).join('')
@@ -1851,7 +1901,7 @@ function renderFeries() {
     var v = FR_CAL.vacancesNoel(anneeFeries);
     var fmt = function(s) { return new Date(s + 'T00:00:00').toLocaleDateString('fr-LU', { day: 'numeric', month: 'short' }); };
     return '<div style="grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);opacity:' + (v.fin < aujourdhui ? '0.5' : '1') + ';">'
-      + '<span style="font-size:12px;color:var(--text);">' + v.nom + ' — promenades suspendues (crèche et pension ouvertes)</span>'
+      + '<span style="font-size:12px;color:var(--text);">' + echapper(v.nom) + ' — promenades suspendues (crèche et pension ouvertes)</span>'
       + '<span style="font-size:11.5px;color:var(--text-faint);white-space:nowrap;">' + fmt(v.debut) + ' → ' + fmt(v.fin) + '</span></div>';
   })();
 }
@@ -1898,6 +1948,7 @@ document.addEventListener('DOMContentLoaded', function() {
   loadConges();
   initCamionnettes();
   loadZones();
+  loadTournees();
   loadPeriodes();
   renderFeries();
   chargerVersionsTarifs();
@@ -1935,9 +1986,9 @@ async function loadParametres() {
     setVal('frais-rappel',           p.frais_rappel_impaye    || '25');
 
     // Capacités
-    setVal('capacite-tournee',   p.capacite_max_tournee      || '10');
-    setVal('max-grands-chiens',  p.max_grands_chiens_tournee || '3');
-    setVal('capacite-pension',   p.capacite_max_pension      || '5');
+    setVal('capacite-pension',   p.capacite_max_pension      || '5');   // v3.24 : places des promenades = camionnettes (v80)
+    afficherControlePlaces(p.controle_places_actif === 'true');
+    afficherDecorNoel(p.decor_noel_actif !== 'false');          // v3.25 : allumé tant qu'on ne l'a pas éteint
 
     // Promenade de l'après-midi (v60)
     afficherApmidi(p.creneau_apmidi_actif === 'true');
@@ -2000,8 +2051,6 @@ var TARIF_KEYS = [
 ];
 
 var CAPACITE_KEYS = [
-  ['capacite_max_tournee',      'capacite-tournee'],
-  ['max_grands_chiens_tournee', 'max-grands-chiens'],
   ['capacite_max_pension',      'capacite-pension']
 ];
 
@@ -2370,6 +2419,127 @@ async function supprimerZone() {
     showToast('✓ Zone supprimée', 'green');
     loadZones();
   } catch(e) { showToast('Erreur : ' + ((e && e.message) || e), 'red'); }
+}
+
+// ── TOURNÉES PAR CRÉNEAU ET CONTRÔLE DES PLACES (v3.24, migration v80) ──
+// Table tournees : une ligne par créneau, avec ses localités. L'interrupteur
+// (parametres.controle_places_actif) allume le contrôle pour les clients.
+var TOURNEES_CACHE = [];
+var CONTROLE_PLACES = false;
+var NOMS_TOURNEE = { matin: 'Matin', midi: 'Midi', apmidi: 'Après-midi' };
+
+function afficherControlePlaces(actif) {
+  CONTROLE_PLACES = !!actif;
+  var e = document.getElementById('controle-places-etat'), b = document.getElementById('controle-places-btn');
+  if (e) { e.textContent = actif ? 'Contrôle allumé' : 'Contrôle éteint'; e.style.color = actif ? 'var(--green)' : 'var(--text-faint)'; }
+  if (b) b.textContent = actif ? 'Éteindre' : 'Allumer';
+}
+
+async function basculerControlePlaces() {
+  var vers = !CONTROLE_PLACES;
+  if (vers && !(await frConfirm({ titre: 'Allumer le contrôle ?', icone: 'attention',
+      message: "Dès maintenant, un client sera refusé si la tournée du créneau ne passe pas chez lui, ou si la camionnette est pleine.",
+      liste: ['Vérifiez les places de chaque camionnette (chiens clients transportables).', 'Vérifiez les localités de chaque créneau ci-dessous.'],
+      apres: 'Les réservations existantes ne sont pas touchées.', ok: 'Allumer' }))) return;
+  try {
+    var r = await db.from('parametres').upsert({ cle: 'controle_places_actif', valeur: vers ? 'true' : 'false', updated_at: new Date().toISOString() }, { onConflict: 'cle' });
+    if (r.error) throw r.error;
+    afficherControlePlaces(vers);
+    showToast(vers ? '✓ Contrôle des tournées et des places allumé' : '✓ Contrôle éteint', 'green');
+  } catch (e) { showToast('Erreur : ' + ((e && e.message) || e), 'red'); }
+}
+
+// ── DÉCOR DE NOËL DE L'ESPACE CLIENT (v3.25) ──
+// parametres.decor_noel_actif : absent ou 'true' = affiché en saison ; 'false' = éteint.
+var DECOR_NOEL = true;
+function afficherDecorNoel(actif) {
+  DECOR_NOEL = !!actif;
+  var e = document.getElementById('decor-noel-etat'), b = document.getElementById('decor-noel-btn');
+  if (e) { e.textContent = actif ? 'Allumé (du 1er décembre au 6 janvier)' : 'Éteint'; e.style.color = actif ? 'var(--green)' : 'var(--text-faint)'; }
+  if (b) b.textContent = actif ? 'Éteindre' : 'Allumer';
+}
+async function basculerDecorNoel() {
+  var vers = !DECOR_NOEL;
+  try {
+    var r = await db.from('parametres').upsert({ cle: 'decor_noel_actif', valeur: vers ? 'true' : 'false', updated_at: new Date().toISOString() }, { onConflict: 'cle' });
+    if (r.error) throw r.error;
+    afficherDecorNoel(vers);
+    showToast(vers ? '✓ Décor de Noël allumé' : '✓ Décor de Noël éteint', 'green');
+  } catch (e) { showToast('Erreur : ' + ((e && e.message) || e), 'red'); }
+}
+
+async function loadTournees() {
+  var box = document.getElementById('tournees-list');
+  try {
+    var r = await db.from('tournees').select('*');
+    if (r.error) throw r.error;
+    TOURNEES_CACHE = r.data || [];
+    var ordre = ['matin', 'midi', 'apmidi'];
+    box.innerHTML = ordre.map(function(cr, i) {
+      var t = TOURNEES_CACHE.filter(function(x) { return x.creneau === cr; })[0] || { creneau: cr, localites: [] };
+      var loc = (t.localites && t.localites.length) ? t.localites.join(', ') : 'Aucune restriction (liste vide)';
+      return '<div style="padding:13px 16px;' + (i < ordre.length - 1 ? 'border-bottom:1px solid var(--border);' : '') + '">'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;">'
+        +   '<div style="font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;font-size:13px;font-weight:800;color:var(--text);">' + NOMS_TOURNEE[cr] + '</div>'
+        +   '<div style="display:flex;align-items:center;gap:10px;">'
+        +     '<span style="font-size:11px;color:var(--text-faint);">' + ((t.localites || []).length) + ' localité' + ((t.localites || []).length > 1 ? 's' : '') + '</span>'
+        +     '<button onclick="ouvrirTournee(\'' + cr + '\')" style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:4px 10px;color:var(--text-dim);font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;font-size:10px;font-weight:800;cursor:pointer;">Modifier</button>'
+        +   '</div>'
+        + '</div>'
+        + '<div style="font-size:11px;color:var(--text-faint);line-height:1.5;">' + echapper(loc) + '</div>'
+        + '</div>';
+    }).join('');
+    normalizeFRDisplay(box);
+  } catch (e) {
+    if (box) box.innerHTML = '<div style="padding:14px 16px;font-size:12px;color:var(--text-faint);">'
+      + 'Tournées indisponibles : exécutez la migration v80 (sql/fr_migration_v80_tournees_places.sql).</div>';
+    var b = document.getElementById('controle-places-btn'); if (b) b.style.display = 'none';
+  }
+  alertesTournees();
+}
+
+// Rangers de promenade sans camionnette par défaut : leurs places ne sont pas contrôlées
+async function alertesTournees() {
+  var box = document.getElementById('tournees-alertes');
+  if (!box) return;
+  try {
+    var rs = await db.from('staff').select('id,prenom,role,actif');
+    var rk = await db.from('camionnettes').select('nom,capacite_totale,ranger_defaut_id,active');
+    if (rs.error || rk.error) { box.innerHTML = ''; return; }
+    var cams = (rk.data || []).filter(function(k) { return k.active !== false; });
+    var msgs = [];
+    (rs.data || []).filter(function(x) { return x.actif !== false && (x.role === 'walker' || x.role === 'caretaker'); }).forEach(function(x) {
+      if (!cams.some(function(k) { return k.ranger_defaut_id === x.id && (+k.capacite_totale || 0) > 0; }))
+        msgs.push(echapper(x.prenom || 'Ranger') + " n'a pas de camionnette par défaut : ses places ne sont pas contrôlées, sauf les jours où une camionnette lui est attribuée.");
+    });
+    cams.filter(function(k) { return !(+k.capacite_totale > 0); }).forEach(function(k) {
+      msgs.push('La camionnette « ' + echapper(k.nom || '') + " » n'a pas de nombre de places : elle ne limite rien.");
+    });
+    box.innerHTML = msgs.length
+      ? '<div style="padding:10px 16px;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--amber);line-height:1.5;">' + msgs.join('<br>') + '</div>'
+      : '';
+  } catch (e) { box.innerHTML = ''; }
+}
+
+function ouvrirTournee(cr) {
+  var t = TOURNEES_CACHE.filter(function(x) { return x.creneau === cr; })[0] || { localites: [] };
+  document.getElementById('modal-tournee-titre').textContent = 'Tournée — ' + NOMS_TOURNEE[cr];
+  document.getElementById('tournee-creneau').value = cr;
+  document.getElementById('tournee-localites').value = (t.localites || []).join(', ');
+  openModal('modal-tournee');
+}
+
+async function enregistrerTournee() {
+  var cr = getVal('tournee-creneau');
+  var loc = (document.getElementById('tournee-localites').value || '').split(/[,\n;]/)
+    .map(function(c) { return c.trim(); }).filter(function(c) { return c.length > 0; });
+  try {
+    var r = await db.from('tournees').upsert({ creneau: cr, localites: loc, updated_at: new Date().toISOString() }, { onConflict: 'creneau' });
+    if (r.error) throw r.error;
+    closeModal('modal-tournee');
+    showToast('✓ Tournée enregistrée', 'green');
+    loadTournees();
+  } catch (e) { showToast('Erreur : ' + ((e && e.message) || e), 'red'); }
 }
 
 // ── TOAST ──

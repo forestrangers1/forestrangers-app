@@ -1190,11 +1190,11 @@ function renderInfosDisplay(c) {
   var depuis = c.client_depuis || c.created_at;
 
   grid.innerHTML =
-    '<div class="info-item"><div class="info-label">Prénom</div><div class="info-value">' + (c.prenom || '—') + '</div></div>' +
-    '<div class="info-item"><div class="info-label">Nom</div><div class="info-value">' + (c.nom || '—') + '</div></div>' +
-    '<div class="info-item"><div class="info-label">Email</div><div class="info-value">' + (c.email || '—') + '</div></div>' +
-    '<div class="info-item"><div class="info-label">Téléphone</div><div class="info-value">' + (c.telephone || '—') + '</div></div>' +
-    '<div class="info-item"><div class="info-label">Adresse</div><div class="info-value">' + (c.adresse || '—') + '</div></div>' +
+    '<div class="info-item"><div class="info-label">Prénom</div><div class="info-value">' + escA(c.prenom || '—') + '</div></div>' +
+    '<div class="info-item"><div class="info-label">Nom</div><div class="info-value">' + escA(c.nom || '—') + '</div></div>' +
+    '<div class="info-item"><div class="info-label">Email</div><div class="info-value">' + escA(c.email || '—') + '</div></div>' +
+    '<div class="info-item"><div class="info-label">Téléphone</div><div class="info-value">' + escA(c.telephone || '—') + '</div></div>' +
+    '<div class="info-item"><div class="info-label">Adresse</div><div class="info-value">' + escA(c.adresse || '—') + '</div></div>' +
     '<div class="info-item"><div class="info-label">Commune</div><div class="info-value">' + escapeAttr(fmtCommune(c)) + '</div></div>' +
     '<div class="info-item"><div class="info-label">N° client</div><div class="info-value" style="color:var(--accent);font-family:\'FRDisplay\',\'Oswald\',\'Arial Narrow\',sans-serif;">#' + c.numero_client + '</div></div>' +
     '<div class="info-item"><div class="info-label">Date inscription</div><div class="info-value">' + (c.created_at ? new Date(c.created_at).toLocaleDateString('fr-LU', { day: '2-digit', month: 'long', year: 'numeric' }) : '—') + '</div></div>' +
@@ -1222,7 +1222,7 @@ function renderInfosDisplay(c) {
 }
 
 // ── ACCÈS AU DOMICILE (v39) : saisi à l'inscription, visible et modifiable ici ──
-function escA(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function(ch) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[ch]; }); }
+function escA(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, function(ch) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[ch]; }); }
 function accesDisplayHtml(c) {
   window._accesV39 = !!c && ('acces_cle' in c);
   var titre = '<div class="info-item" style="grid-column:1/-1;border-top:1px solid var(--bd);padding-top:12px;margin-top:4px;"><div class="info-label">Accès au domicile</div>';
@@ -1253,7 +1253,7 @@ function renderPersonnesDisplay(personnes) {
     return;
   }
   container.innerHTML = personnes.map(function(p) {
-    return '<div class="info-item"><div class="info-label">' + (p.role || '—') + '</div><div class="info-value">' + (p.details || '—') + '</div></div>';
+    return '<div class="info-item"><div class="info-label">' + escA(p.role || '—') + '</div><div class="info-value">' + escA(p.details || '—') + '</div></div>';
   }).join('');
 }
 
@@ -1547,8 +1547,8 @@ function loadChiens(chiens, fidele) {
     }
     html += '<div class="dog-card" data-clickable onclick="openChienDetail(\'' + d.id + '\')">'
       + '<div class="dog-header"><div class="dog-avatar">' + emoji + '</div>'
-      + '<div><div class="dog-name">' + (d.nom || '—') + '</div>'
-      + '<div class="dog-race">' + (d.race || '—') + (d.sexe ? ' · ' + d.sexe : '') + ageTxt + '</div></div>'
+      + '<div><div class="dog-name">' + escA(d.nom || '—') + '</div>'
+      + '<div class="dog-race">' + escA((d.race || '—') + (d.sexe ? ' · ' + d.sexe : '')) + ageTxt + '</div></div>'
       + '<span class="badge b-green" style="margin-left:auto;">Actif</span></div>'
       + '<div class="dog-grid">'
       + '<div class="dog-stat"><div class="dog-stat-val">' + (d.poids_kg != null ? d.poids_kg + ' kg' : '—') + '</div><div class="dog-stat-label">Poids</div></div>'
@@ -1557,7 +1557,7 @@ function loadChiens(chiens, fidele) {
       + '</div>'
       + (reduction ? '<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--bd);font-size:12px;color:var(--green);">Réduction 2e chien ' + reduction + '</div>' : '')
       + (d.chien_dangereux ? '<div style="margin-top:8px;font-size:12px;color:var(--red);">' + FR_ICO('alerte', 13) + ' Chien dangereux — vigilance requise</div>' : '')
-      + (d.notes_sante ? '<div style="margin-top:8px;font-size:12px;color:var(--td);">' + d.notes_sante + '</div>' : '')
+      + (d.notes_sante ? '<div style="margin-top:8px;font-size:12px;color:var(--td);">' + escA(d.notes_sante) + '</div>' : '')
       + '</div>';
   });
 
@@ -1585,12 +1585,16 @@ function datesAnnuleesHtml(r) {
   var ann = ex.filter(function(d) { return !REMPL_CLI[r.id + '|' + d]; });
   var pen = ex.filter(function(d) { return REMPL_CLI[r.id + '|' + d] === 'remplace_pension'; });
   var dc  = ex.filter(function(d) { return REMPL_CLI[r.id + '|' + d] === 'remplace_daycare'; });
+  var mod = ex.filter(function(d) { return REMPL_CLI[r.id + '|' + d] === 'remplace_modif'; });   // v3.21 : bouton « Modifier »
+  var cpl = ex.filter(function(d) { return REMPL_CLI[r.id + '|' + d] === 'remplace_complet'; });   // v3.24 : jour complet à la réservation (v80)
   var h = '';
   if (ann.length) h += '<div style="font-size:11px;color:var(--red);margin-top:3px;">'
     + ann.map(function(d) { return '<s>' + jj(d) + '</s>'; }).join(' · ')
     + ' <span style="opacity:.8;">annulée' + (ann.length > 1 ? 's' : '') + '</span></div>';
   if (pen.length) h += '<div style="font-size:11px;color:var(--td);margin-top:3px;">' + pen.map(jj).join(' · ') + ' · remplacée' + (pen.length > 1 ? 's' : '') + ' par la pension</div>';
   if (dc.length) h += '<div style="font-size:11px;color:var(--td);margin-top:3px;">' + dc.map(jj).join(' · ') + ' · remplacée' + (dc.length > 1 ? 's' : '') + ' par le Day Care</div>';
+  if (mod.length) h += '<div style="font-size:11px;color:var(--td);margin-top:3px;">' + mod.map(jj).join(' · ') + ' · modifiée' + (mod.length > 1 ? 's' : '') + ' (bouton « Modifier »)</div>';
+  if (cpl.length) h += '<div style="font-size:11px;color:var(--td);margin-top:3px;">' + cpl.map(jj).join(' · ') + ' · jour' + (cpl.length > 1 ? 's' : '') + ' complet' + (cpl.length > 1 ? 's' : '') + ' à la réservation, non réservé' + (cpl.length > 1 ? 's' : '') + '</div>';
   return h;
 }
 
@@ -1622,7 +1626,7 @@ function loadReservations(resas) {
 
     return '<tr>'
       + '<td class="td-main">' + svc + '</td>'
-      + '<td>' + chien + '</td>'
+      + '<td>' + escA(chien) + '</td>'
       + '<td>' + creneauTxt + '</td>'
       + '<td>' + recTxt + datesAnnuleesHtml(r) + '</td>'
       + '<td><span class="badge ' + badge + '">' + label + '</span></td>'
@@ -1652,7 +1656,7 @@ function loadReservations(resas) {
     var barre = r.statut === 'annule' ? ' style="color:var(--red);text-decoration:line-through;"' : '';
     return '<tr>'
       + '<td class="td-main"' + barre + '>' + svc + '</td>'
-      + '<td' + barre + '>' + chien + '</td>'
+      + '<td' + barre + '>' + escA(chien) + '</td>'
       + '<td' + barre + '>' + periode + '</td>'
       + '<td><span' + barre + '>' + seances + '</span>' + datesAnnuleesHtml(r) + '</td>'
       + '<td><span class="badge ' + badge + '">' + label + '</span></td>'
@@ -2414,8 +2418,8 @@ function openChienDetail(chienId) {
     + '<div class="dog-stat"><div class="dog-stat-val" style="color:' + (d.vaccins_ok ? 'var(--green)' : 'var(--amber)') + ';">' + (d.vaccins_ok ? '✓' : '!') + '</div><div class="dog-stat-label">Vaccins</div></div>'
     + '<div class="dog-stat"><div class="dog-stat-val" style="color:' + (d.assurance_ok ? 'var(--green)' : 'var(--amber)') + ';">' + (d.assurance_ok ? '✓' : '!') + '</div><div class="dog-stat-label">Assurance</div></div>';
 
-  var infos = '<strong>Race</strong> ' + (d.race || '—') + '<br>'
-    + '<strong>Sexe</strong> ' + (d.sexe || '—') + '<br>'
+  var infos = '<strong>Race</strong> ' + escA(d.race || '—') + '<br>'
+    + '<strong>Sexe</strong> ' + escA(d.sexe || '—') + '<br>'
     + '<strong>Âge</strong> ' + ageTxt + '<br>'
     + '<strong>Gabarit</strong> ' + (d.grand_chien ? 'Grand chien (35kg et +)' : 'Petit / moyen gabarit')
     + (d.chien_dangereux ? '<br><span style="color:var(--red);">' + FR_ICO('alerte', 12) + ' Désigné comme chien dangereux</span>' : '');
@@ -2579,17 +2583,17 @@ async function openResaDetail(id, dateOccurrence) {
   var euro = function(n) { return n.toLocaleString('fr-LU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; };
 
   var infoHtml = '<strong>' + svc + '</strong><br>'
-    + 'Chien(s) : ' + chiensTxt + (lignes.length > 1 ? ' <span style="color:var(--tf);">(' + lignes.length + ' lignes)</span>' : '') + '<br>'
+    + 'Chien(s) : ' + escA(chiensTxt) + (lignes.length > 1 ? ' <span style="color:var(--tf);">(' + lignes.length + ' lignes)</span>' : '') + '<br>'
     + datesTxt
     + '<br>Séances à venir ou passées : ' + occ.length
-    + (r.ranger_nom ? '<br>Ranger : ' + r.ranger_nom : '')
+    + (r.ranger_nom ? '<br>Ranger : ' + escA(r.ranger_nom) : '')
     + '<br>Statut : <span class="badge ' + (STATUT_BADGES[r.statut] || 'b-muted') + '">' + (STATUT_LABELS[r.statut] || r.statut) + '</span>'
     + (totalTTC > 0
         ? '<br><br><span style="color:var(--accent);font-weight:700;">Total : ' + euro(totalTTC) + ' TTC</span>'
           + ' <span style="color:var(--tf);font-size:11.5px;">(' + euro(totalTTC/1.17) + ' HT + ' + euro(totalTTC - totalTTC/1.17) + ' TVA 17 %'
           + (nbSeances > 0 ? ' · ' + nbSeances + (nbSeances > 1 ? ' séances' : ' séance') : '') + ')</span>'
         : '<br><br><span id="resa-detail-prevu" style="color:var(--tf);">Calcul du montant…</span>')
-    + (r.notes ? '<br><br>Notes : ' + r.notes : '');
+    + (r.notes ? '<br><br>Notes : ' + escA(r.notes) : '');
   document.getElementById('resa-detail-info').innerHTML = infoHtml;
 
   // Infos d'annulation déjà enregistrées
@@ -3101,7 +3105,7 @@ async function confirmerAnnulationResa() {
 // ════════════════════════════════════════
 function openMessageModal() {
   if (!currentClient) return;
-  var info = '<strong>' + currentClient.prenom + ' ' + currentClient.nom + '</strong><br>' + (currentClient.email || 'Aucun email enregistré');
+  var info = '<strong>' + escA(currentClient.prenom + ' ' + currentClient.nom) + '</strong><br>' + escA(currentClient.email || 'Aucun email enregistré');
   document.getElementById('message-dest-info').innerHTML = info;
   document.getElementById('message-sujet').value = '';
   document.getElementById('message-corps').value = '';

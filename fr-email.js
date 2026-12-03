@@ -107,14 +107,19 @@
   // ── Facture émise (français) ──
   function facture(o) {
     // o = { prenom, numero, periode, montant, echeance }  (montant et échéance déjà formatés)
+    // v3.23 : o.avoir / o.reste (formatés) quand un avoir ou un paiement est déjà déduit ;
+    //         o.libelle (défaut « Avoir déduit ») ; o.solde = rien à régler
     var lienEspace = origine() + '/forestrangers-client.html';
     return {
       objet: 'Facture ' + (o.numero || '') + ' — Forest Rangers',
       texte: 'Bonjour ' + (o.prenom || '') + ',\n\n'
         + 'Veuillez trouver en pièce jointe votre facture ' + (o.numero || '') + (o.periode ? ' pour ' + o.periode : '') + '.\n\n'
-        + 'Montant à payer : ' + o.montant + '\n'
-        + (o.echeance ? 'À régler avant le : ' + o.echeance + '\n' : '')
-        + '\nCoordonnées bancaires :\nARCANIN S.à r.l. — Forest Rangers\nIBAN : ' + IBAN + ' — BIC : ' + BIC + '\nCommunication : ' + (o.numero || '') + '\n\n'
+        + (o.avoir
+            ? 'Montant de la facture : ' + o.montant + '\n' + (o.libelle || 'Avoir déduit') + ' : - ' + o.avoir + '\nReste à payer : ' + (o.reste || '')
+              + (o.solde ? ' — rien à régler.' : '') + '\n'
+            : 'Montant à payer : ' + o.montant + '\n')
+        + (o.echeance && !o.solde ? 'À régler avant le : ' + o.echeance + '\n' : '')
+        + (o.solde ? '\n' : '\nCoordonnées bancaires :\nARCANIN S.à r.l. — Forest Rangers\nIBAN : ' + IBAN + ' — BIC : ' + BIC + '\nCommunication : ' + (o.numero || '') + '\n\n')
         + 'Toutes vos factures restent disponibles dans votre espace client.\n\n'
         + 'Merci pour votre confiance,\nGabriel — Forest Rangers',
       bouton: { label: 'Voir mon espace client', url: lienEspace }
